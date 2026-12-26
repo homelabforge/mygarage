@@ -102,6 +102,12 @@ MASS = "mass"
 TREAD_DEPTH = "tread_depth"
 MIN_TREAD = "min_tread"
 PRESSURE = "pressure"
+# A fill-up's fuels (#344): each Fuel group's volume and price is its own
+# quantity, again because a file binds one column per quantity.
+FUEL_LINE_VOLUMES = ("fuel_1_volume", "fuel_2_volume", "fuel_3_volume")
+FUEL_LINE_PRICES = ("fuel_1_price_per_volume", "fuel_2_price_per_volume", "fuel_3_price_per_volume")
+#: Every quantity that's a price per volume, so converts by the denominator.
+PRICE_PER_VOLUME_QUANTITIES = frozenset({PRICE_PER_VOLUME, *FUEL_LINE_PRICES})
 
 # R7: a recognised token for the WRONG quantity is an error, not a fallback.
 # `Odometer (gal_us)` and `Volume (mi)` are both real `ADAPTERS` keys and
@@ -121,6 +127,7 @@ QUANTITY_TOKENS: Mapping[str, frozenset[str]] = {
     TREAD_DEPTH: frozenset(get_args(TreadUnit)),
     MIN_TREAD: frozenset(get_args(TreadUnit)),
     PRESSURE: frozenset(get_args(PressureUnit)),
+    **dict.fromkeys((*FUEL_LINE_VOLUMES, *FUEL_LINE_PRICES), frozenset(get_args(VolumeUnit))),
 }
 
 # The token a metric-canonical file's values are already in.
@@ -136,6 +143,7 @@ _CANONICAL_TOKEN: Mapping[str, str] = {
     TREAD_DEPTH: "mm",
     MIN_TREAD: "mm",
     PRESSURE: "kpa",
+    **dict.fromkeys((*FUEL_LINE_VOLUMES, *FUEL_LINE_PRICES), "L"),
 }
 
 # The token a legacy-imperial file's values are in, as (US, UK). Only the
@@ -153,6 +161,7 @@ _IMPERIAL_TOKEN: Mapping[str, tuple[str, str]] = {
     TREAD_DEPTH: ("in32", "in32"),
     MIN_TREAD: ("in32", "in32"),
     PRESSURE: ("psi", "psi"),
+    **dict.fromkeys((*FUEL_LINE_VOLUMES, *FUEL_LINE_PRICES), ("gal_us", "gal_uk")),
 }
 
 # R8: exactly these, and nothing else. Until this task anything starting
@@ -290,6 +299,17 @@ TIRE_TREAD_DEPTH = QuantitySpec(TREAD_DEPTH, ("Tread Depth",), needs_token=True)
 TIRE_MIN_TREAD = QuantitySpec(MIN_TREAD, ("Min Tread",), needs_token=True)
 TIRE_PRESSURE = QuantitySpec(PRESSURE, ("Pressure",), needs_token=True)
 
+# A fill-up's fuels (#344), groups 1 to 3 in order. New in CSV "10", so they
+# need their unit too: nothing older says what a bare one would be in.
+FUEL_LINE_VOLUME_SPECS = tuple(
+    QuantitySpec(quantity, (f"Fuel {n} Volume",), needs_token=True)
+    for n, quantity in enumerate(FUEL_LINE_VOLUMES, start=1)
+)
+FUEL_LINE_PRICE_SPECS = tuple(
+    QuantitySpec(quantity, (f"Fuel {n} Price Per Unit",), needs_token=True)
+    for n, quantity in enumerate(FUEL_LINE_PRICES, start=1)
+)
+
 
 def _reject(detail: str) -> NoReturn:
     """Refuse the whole file, naming the cause. Never guess (R8).
@@ -397,7 +417,7 @@ class CsvUnitContext:
         binding = self._bindings.get(quantity)
         if binding is None:
             return value
-        if quantity == PRICE_PER_VOLUME:
+        if quantity in PRICE_PER_VOLUME_QUANTITIES:
             return value / volume_factor(binding.token)
         return ADAPTERS[binding.token].to_canonical(value)
 

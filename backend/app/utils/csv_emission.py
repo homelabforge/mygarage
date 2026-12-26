@@ -95,10 +95,18 @@ kilometre. The table below is derived from what each column's stored
 | pressure     | NUMERIC(7,2)    | kpa      | 2  | the stored scale             |
 |              |                 | psi      | 4  | 0.0001 psi = 0.0007 kPa      |
 |              |                 | bar      | 5  | 0.00001 bar = 0.001 kPa      |
+| fuel N vol   | NUMERIC(9,3)    | L        | 3  | as volume                    |
+|              |                 | gal_us   | 4  | as volume                    |
+|              |                 | gal_uk   | 4  | as volume                    |
+| fuel N price | NUMERIC(13,4)   | L        | 4  | as price/volume              |
+|              |                 | gal_us   | 4  | as price/volume              |
+|              |                 | gal_uk   | 4  | as price/volume              |
 
-Tread covers both tire tread columns, the depth and the minimum. Every row
-above lands back on the stored hundredth when the import rounds it, which is
-the whole point of the extra places.
+Tread covers both tire tread columns, the depth and the minimum. A fill-up's
+fuels (#344) write each Fuel group's volume and price like the fill-up's own;
+their columns have the same scales. Every row above lands back on the stored
+hundredth when the import rounds it, which is the whole point of the extra
+places.
 
 The three reciprocal consumption tokens have no fixed resolution: one step of
 MPG is worth more L/100km the thirstier the vehicle. Five decimals carries
@@ -132,10 +140,13 @@ from app.constants.units import IMPERIAL_PRESET, METRIC_PRESET, UnitSet
 from app.utils.csv_units import (
     CONSUMPTION,
     DISTANCE,
+    FUEL_LINE_PRICES,
+    FUEL_LINE_VOLUMES,
     MASS,
     MIN_TREAD,
     PRESSURE,
     PRICE_PER_VOLUME,
+    PRICE_PER_VOLUME_QUANTITIES,
     PROPANE_VOLUME,
     SPEED,
     TEMPERATURE,
@@ -232,6 +243,19 @@ EMITTED_COLUMNS: Mapping[str, EmittedColumn] = {
     "Tread Depth (mm)": EmittedColumn(TREAD_DEPTH, "tread", "Tread Depth", _TREAD_DECIMALS),
     "Min Tread (mm)": EmittedColumn(MIN_TREAD, "tread", "Min Tread", _TREAD_DECIMALS),
     "Pressure (kpa)": EmittedColumn(PRESSURE, "pressure", "Pressure", _PRESSURE_DECIMALS),
+    # A fill-up's fuels (#344): each group's volume and price, in the account's volume unit.
+    **{
+        f"Fuel {n} Volume (L)": EmittedColumn(
+            FUEL_LINE_VOLUMES[n - 1], "volume", f"Fuel {n} Volume", _VOLUME_DECIMALS
+        )
+        for n in (1, 2, 3)
+    },
+    **{
+        f"Fuel {n} Price Per Unit (L)": EmittedColumn(
+            FUEL_LINE_PRICES[n - 1], "volume", f"Fuel {n} Price Per Unit", _PRICE_DECIMALS
+        )
+        for n in (1, 2, 3)
+    },
 }
 
 
@@ -310,7 +334,7 @@ def cell_for(column: EmittedColumn, token: str, value: Decimal | None) -> str:
     if value is None:
         return ""
     decimals = column.decimals[token]
-    if column.quantity == PRICE_PER_VOLUME:
+    if column.quantity in PRICE_PER_VOLUME_QUANTITIES:
         # Denominator-aware: a price PER GALLON is a price per litre
         # MULTIPLIED by the litres in a gallon. Scaling it the way the volume
         # column scales (dividing) is off by the square of the factor.

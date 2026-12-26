@@ -22,6 +22,7 @@ from app.models import (
     DEFRecord,
     FinancingRecord,
     FuelRecord,
+    FuelRecordLine,
     HoursRecord,
     InsurancePolicy,
     InsurancePolicyVehicle,
@@ -48,6 +49,7 @@ from app.models.vehicle_dtc import VehicleDTC
 from app.schemas.insurance import InsurancePolicyResponse, PolicyVehicleResponse
 from app.services import maintenance_service
 from app.services.auth import get_vehicle_or_403, require_auth, visible_vehicles_filter
+from app.services.fuel_lines import LINES_MAX
 from app.services.fuel_service import resolve_station_names
 from app.services.insurance_service import InsuranceService
 from app.utils.csv_emission import BasisPrice, apply_unit_set, marker_for
@@ -145,7 +147,9 @@ limiter = Limiter(key_func=get_remote_address)
 #   the tank's ethanol share after the fill (migration 178). An older file
 #   imports it as NULL; it stays out of both duplicate keys. A fill-up's fuels
 #   ride the same versions (migration 179): JSON nests them as `lines` in pump
-#   order. An older file imports its fill-ups as single fuels.
+#   order, and the CSV adds `Fuel 1` to `Fuel 3` groups (`Type`, `Ethanol (%)`,
+#   `Volume`, `Price Per Unit`, `Cost`) after `Tank Ethanol (%)`. An older file
+#   imports its fill-ups as single fuels.
 CSV_SCHEMA_VERSION = "10"
 JSON_SCHEMA_VERSION = "11"
 EXPORT_UNITS = "metric"
@@ -231,6 +235,23 @@ def build_csv(headers: list[str], rows: list[list[Any]], units: UnitSet) -> io.S
 def _money_cell(value: Decimal | None) -> str:
     """A money cell: two places, blank only when there's no amount."""
     return f"{value:.2f}" if value is not None else ""
+
+
+def _fuel_line_cells(lines: Sequence[FuelRecordLine]) -> list[Any]:
+    """A fill-up's Fuel 1 to Fuel 3 groups, in pump order, blank past its last fuel (#344).
+
+    Volume and price go out raw for `build_csv` to convert; 0 ethanol is a reading.
+    """
+    cells: list[Any] = []
+    for position in range(LINES_MAX):
+        if position < len(lines):
+            line = lines[position]
+            ethanol = line.ethanol_pct if line.ethanol_pct is not None else ""
+            cells += [line.fuel_type, ethanol, line.liters, line.price_per_unit]
+            cells.append(_money_cell(line.cost))
+        else:
+            cells += ["", "", None, None, ""]
+    return cells
 
 
 def _json_value(value: Any) -> Any:
@@ -692,6 +713,7 @@ async def export_fuel_records_csv(
     result = await db.execute(
         select(FuelRecord)
         .where(FuelRecord.vin == vin)
+        .options(selectinload(FuelRecord.lines))
         .order_by(FuelRecord.date.desc(), FuelRecord.id)
     )
     records = result.scalars().all()
@@ -731,6 +753,22 @@ async def export_fuel_records_csv(
         "Diesel Grade",
         "Fuel Grade",
         "Tank Ethanol (%)",
+        # A fill-up's fuels (#344), in pump order; a single fuel leaves all three blank.
+        "Fuel 1 Type",
+        "Fuel 1 Ethanol (%)",
+        "Fuel 1 Volume (L)",
+        "Fuel 1 Price Per Unit (L)",
+        "Fuel 1 Cost",
+        "Fuel 2 Type",
+        "Fuel 2 Ethanol (%)",
+        "Fuel 2 Volume (L)",
+        "Fuel 2 Price Per Unit (L)",
+        "Fuel 2 Cost",
+        "Fuel 3 Type",
+        "Fuel 3 Ethanol (%)",
+        "Fuel 3 Volume (L)",
+        "Fuel 3 Price Per Unit (L)",
+        "Fuel 3 Cost",
         "Station ID",
         "Station",
         "Driver ID",
@@ -788,6 +826,7 @@ async def export_fuel_records_csv(
                 record.fuel_grade or "",
                 # `is not None` so an E0 tank goes out as 0, not a blank.
                 record.tank_ethanol_pct if record.tank_ethanol_pct is not None else "",
+                *_fuel_line_cells(record.lines),
                 record.station_address_book_id or "",
                 station_names.get(record.id) or "",
                 record.driver_user_id or "",

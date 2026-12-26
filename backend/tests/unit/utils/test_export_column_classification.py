@@ -53,7 +53,7 @@ EXPECTED_HEADER_LISTS: dict[str, int] = {
     # The four unit-bearing pairs, which go through `build_csv` ->
     # `apply_unit_set`. These are the ones a miss actually corrupts.
     "export_service_records_csv": 17,
-    "export_fuel_records_csv": 38,
+    "export_fuel_records_csv": 53,
     "export_def_records_csv": 9,
     "export_odometer_records_csv": 3,
     "export_tires_csv": 13,
@@ -95,6 +95,10 @@ DIMENSIONLESS_HEADERS: frozenset[str] = frozenset(
         "Tax",
         "Shop Supplies",
         "Misc Fees",
+        # A fill-up's fuels (#344): each pump's total before the rebate.
+        "Fuel 1 Cost",
+        "Fuel 2 Cost",
+        "Fuel 3 Cost",
         # Free text, names and identifiers.
         "Category",
         "Description",
@@ -102,6 +106,10 @@ DIMENSIONLESS_HEADERS: frozenset[str] = frozenset(
         "Lender",
         "Notes",
         "Fuel Type Used",
+        # #344: which fuel each pump gave, gasoline or e85.
+        "Fuel 1 Type",
+        "Fuel 2 Type",
+        "Fuel 3 Type",
         # #164 — an octane number is a rating on a scale (AKI/RON), not a
         # unit-bearing quantity, and the grade is an enum label.
         "Octane",
@@ -154,6 +162,10 @@ DIMENSIONLESS_HEADERS: frozenset[str] = frozenset(
         "SOC End (%)",
         "Battery SOH (%)",
         "Tank Ethanol (%)",
+        # #344: each pump's ethanol share.
+        "Fuel 1 Ethanol (%)",
+        "Fuel 2 Ethanol (%)",
+        "Fuel 3 Ethanol (%)",
         "Fill Level",
         # Engine hours: dimensionless BY DECISION (R6). Hours is outside the
         # unit system and `adapter_for` raises `KeyError` for it on purpose.
