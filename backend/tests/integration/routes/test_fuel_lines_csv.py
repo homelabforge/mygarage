@@ -509,6 +509,46 @@ async def test_a_bad_group_fails_its_row_and_names_the_files_group(
     assert row_lines(stored) == TWO_FUEL_LINES
 
 
+async def test_a_lined_row_with_no_number_for_its_total_fails_by_name(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    db_session: AsyncSession,
+    test_sessionmaker: Sessions,
+    flex_car: Callable[[], Awaitable[str]],
+):
+    """A total that's no number fails its row, as a Volume does, even though the fuels decide it.
+
+    NaN and Infinity would import with the warning, and sNaN can't even be
+    compared. A line's own cost says so too.
+    """
+    vin = await flex_car()
+    body = _csv(
+        [*BASE, "Total Cost", *_groups(1, 2)],
+        ["2026-11-01", "20000", "Yes", "NaN", *TWO_FUEL_GROUPS],
+        ["2026-11-08", "20500", "Yes", "Infinity", *TWO_FUEL_GROUPS],
+        ["2026-11-15", "21000", "Yes", "sNaN", *TWO_FUEL_GROUPS],
+        [
+            *("2026-11-22", "21500", "Yes", "60.00"),
+            *("e85", "70", "20.000", "", "NaN"),
+            *("gasoline", "10", "30.000", "", "30.00"),
+        ],
+        ["2026-11-29", "22000", "Yes", "60.00", *TWO_FUEL_GROUPS],
+    )
+
+    result = await _import(client, auth_headers, db_session, vin, body)
+
+    assert _counts(result) == (1, 0, 4), result["errors"]
+    assert result["errors"] == [
+        "Row 2: Total Cost must be a number",
+        "Row 3: Total Cost must be a number",
+        "Row 4: Total Cost must be a number",
+        "Row 5: Fuel 1 Cost must be a number",
+    ]
+    assert result["warnings"] == []
+    [stored] = await vin_fills(test_sessionmaker, vin)
+    assert (stored.date, row_lines(stored)) == (date(2026, 11, 29), TWO_FUEL_LINES)
+
+
 async def test_a_line_that_works_out_too_dear_fails_its_row_only(
     client: AsyncClient,
     auth_headers: dict[str, str],

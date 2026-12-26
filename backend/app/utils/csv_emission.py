@@ -246,15 +246,15 @@ EMITTED_COLUMNS: Mapping[str, EmittedColumn] = {
     # A fill-up's fuels (#344): each group's volume and price, in the account's volume unit.
     **{
         f"Fuel {n} Volume (L)": EmittedColumn(
-            FUEL_LINE_VOLUMES[n - 1], "volume", f"Fuel {n} Volume", _VOLUME_DECIMALS
+            quantity, "volume", f"Fuel {n} Volume", _VOLUME_DECIMALS
         )
-        for n in (1, 2, 3)
+        for n, quantity in enumerate(FUEL_LINE_VOLUMES, start=1)
     },
     **{
         f"Fuel {n} Price Per Unit (L)": EmittedColumn(
-            FUEL_LINE_PRICES[n - 1], "volume", f"Fuel {n} Price Per Unit", _PRICE_DECIMALS
+            quantity, "volume", f"Fuel {n} Price Per Unit", _PRICE_DECIMALS
         )
-        for n in (1, 2, 3)
+        for n, quantity in enumerate(FUEL_LINE_PRICES, start=1)
     },
 }
 

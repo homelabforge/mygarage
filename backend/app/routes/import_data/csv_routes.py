@@ -78,6 +78,7 @@ from app.routes.import_data._matching import (
     _canonical_cell,
     _converted_value_matches,
     _DuplicateMatcher,
+    _finite,
     _label_was_car,
     _matches,
     _money_matches,
@@ -639,6 +640,9 @@ async def import_fuel_csv(
                             "missed_fillup": missed_fillup,
                         },
                     )
+                # The fuels decide the total, but a cell that's no number still fails
+                # the row, as a Volume does. sNaN can't even be compared.
+                _finite("Total Cost" if "Total Cost" in row else "Cost", cost)
                 totals_from_fuels = (
                     liters is not None and _at_scale(liters, _COLUMN_SCALE[VOLUME]) != parent.liters
                 ) or (cost is not None and _at_scale(cost, _MONEY_STEP) != parent.cost)
@@ -803,13 +807,14 @@ async def import_fuel_csv(
                 charge_location=charge_location,
                 battery_soh_pct=battery_soh_pct,
             )
-            # No flex check: an import is history (R4).
-            if lines:
-                record.lines = build_lines(lines)
             # A savepoint per row, flushed inside it so the end-of-import sync
             # has the record's id, and a row the database rejects rolls back
             # alone instead of failing the whole upload at the final commit.
             async with db.begin_nested():
+                # On the transient record, inside the savepoint (R10). No flex
+                # check: an import is history (R4).
+                if lines:
+                    record.lines = build_lines(lines)
                 db.add(record)
                 await db.flush()
             readings.add(
