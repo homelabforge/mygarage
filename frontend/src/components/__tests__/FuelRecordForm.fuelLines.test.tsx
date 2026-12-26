@@ -2176,3 +2176,50 @@ describe("F-2. the convert chooser offers the fill's own fuels, not the car's", 
     expect(await choices()).toEqual(['E85 / Flex fuel', 'Not sure'])
   })
 })
+
+describe('C-H6 follow-up. a promote after a collapse takes the gross the collapse kept', () => {
+  // Fuel 1's typed 15.00 isn't its 10 L at 1.00, and a 30.00 rebate clamps the net to 0.
+  const typedGross = (): FuelRecord =>
+    record({ liters: '30.000', price_per_unit: '1.1667', cost: '35.00', fuel_type_used: 'e85' }, [
+      ['gasoline', '10.000', '1.0000', '15.00'],
+      ['e85', '20.000', '1.0000', '20.00'],
+    ])
+
+  it('a 30.00 rebate, then collapsed and added again, brings fuel 1 back at its 15.00, not the pump total', async () => {
+    render(<FuelRecordForm {...PROPS} record={typedGross()} />)
+    await editLoaded()
+    type(field('rebate'), '30')
+    fireEvent.click(removeButton(2))
+    await waitFor(() => expect(field('cost')?.value).toBe('0'))
+
+    await addFuel()
+    expect(line(0, 'cost')?.value).toBe('15')
+  })
+
+  it('collapsed, then a 30.00 rebate, then added again, the same 15.00', async () => {
+    render(<FuelRecordForm {...PROPS} record={typedGross()} />)
+    await editLoaded()
+    fireEvent.click(removeButton(2))
+    await waitFor(() => expect(field('cost')?.value).toBe('15'))
+    type(field('rebate'), '30')
+    await waitFor(() => expect(field('cost')?.value).toBe('0'))
+
+    await addFuel()
+    expect(line(0, 'cost')?.value).toBe('15')
+  })
+
+  // Regression guard: once the price changes the kept gross is gone, and the clamp rule is back.
+  it('collapsed, the price retyped, then a 30.00 rebate, fuel 1 comes back at the pump total', async () => {
+    render(<FuelRecordForm {...PROPS} record={typedGross()} />)
+    await editLoaded()
+    fireEvent.click(removeButton(2))
+    await waitFor(() => expect(field('cost')?.value).toBe('15'))
+    type(field('price_per_unit'), '1.2')
+    await waitFor(() => expect(field('cost')?.value).toBe('12'))
+    type(field('rebate'), '30')
+    await waitFor(() => expect(field('cost')?.value).toBe('0'))
+
+    await addFuel()
+    expect(line(0, 'cost')?.value).toBe('12')
+  })
+})

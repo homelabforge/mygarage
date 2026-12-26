@@ -1310,12 +1310,15 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     const price = reseeded ? readNumber(reseeded.display) : priceTyped
     const net = readNumber(values.cost)
     const rebate = readNumber(values.rebate)
-    // A line's total is what the pump said, before the rebate. A 0 total with a rebate might be
-    // the clamp hiding a rebate bigger than the fill, so the pump total is the real gross then.
-    // So is it when the form worked the total out itself.
+    // A line's total is what the pump said, before the rebate. A gross a collapse kept is the real
+    // one, so it goes first. Else a 0 total with a rebate might be the clamp hiding a rebate bigger
+    // than the fill, so the pump total is the gross then, as it is when the form worked it out.
+    const kept = keptGrossRef.current
     const clamped = net === 0 && (rebate ?? 0) > 0 && litres !== undefined && price !== undefined
     const auto = autoTotalRef.current && litres !== undefined && price !== undefined
-    const gross = clamped || auto ? pumpTotal(litres, price) : net === undefined ? undefined : grossFromNet(net, rebate)
+    const gross = kept !== undefined
+      ? kept
+      : clamped || auto ? pumpTotal(litres, price) : net === undefined ? undefined : grossFromNet(net, rebate)
     const fuel = values.fuel_type_used
     fuelLines.appendLines(
       [
