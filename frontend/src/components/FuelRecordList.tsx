@@ -254,6 +254,11 @@ export default function FuelRecordList({ vin, onAddClick, onEditClick }: FuelRec
     isFlexFuel && r.tank_ethanol_pct == null ? suggestions.get(r.id) : undefined
   // Like octane: only when a loaded record has a figure (0 counts), or LiveLink has one to offer.
   const showTankEthanolColumn = records.some((r) => r.tank_ethanol_pct != null) || (isFlexFuel && suggestions.size > 0)
+  // A fuel line's badge name: its pump blend when it has one, else the fuel itself (#344).
+  const lineFuelName = (line: FuelRecord['lines'][number]): string =>
+    line.ethanol_pct != null
+      ? t('fuelList.lineFuelBlend', { pct: line.ethanol_pct })
+      : line.fuel_type === 'e85' ? t('fuelList.lineFuelE85') : t('fuelList.lineFuelGasoline')
 
   const columns: DataTableColumn<FuelRecord>[] = [
     { id: 'date', header: t('fuelList.date'), mono: true, render: (r) => formatDate(r.date) },
@@ -262,7 +267,24 @@ export default function FuelRecordList({ vin, onAddClick, onEditClick }: FuelRec
       render: (r: FuelRecord) => r.odometer_km != null ? u.distance.format(parseFloat(String(r.odometer_km))) : '-',
     }] : []),
     { id: 'volume', header: t('fuelList.volumeUnit', { unit: UnitFormatter.getVolumeUnit(units) }), align: 'right', mono: true,
-      render: (r) => r.liters ? UnitFormatter.formatVolume(parseFloat(r.liters.toString()), units, showBoth) : '-' },
+      render: (r): ReactNode => {
+        const total = r.liters ? UnitFormatter.formatVolume(parseFloat(r.liters.toString()), units, showBoth) : '-'
+        // A cached record from before #344 has no lines, so it reads as one fuel.
+        const lines = r.lines ?? []
+        if (lines.length === 0) return total
+        return (
+          <div className="flex flex-col items-end gap-1">
+            <span>{total}</span>
+            <span role="group" aria-label={t('fuelList.linesLabel')} className="flex flex-wrap justify-end gap-1">
+              {lines.map((line, index) => (
+                <Badge key={index} tone="muted">
+                  {t('fuelList.lineChip', { fuel: lineFuelName(line), volume: UnitFormatter.formatVolumeShort(Number(line.liters), units) })}
+                </Badge>
+              ))}
+            </span>
+          </div>
+        )
+      } },
     ...(showPropaneColumn ? [{
       id: 'propane', header: t('fuelList.propaneUnit', { unit: UnitFormatter.getVolumeUnit(units) }), align: 'right' as const, mono: true,
       render: (r: FuelRecord) => r.propane_liters ? UnitFormatter.formatVolume(parseFloat(r.propane_liters.toString()), units, showBoth) : '-',

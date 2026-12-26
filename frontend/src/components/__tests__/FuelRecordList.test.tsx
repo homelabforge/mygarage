@@ -96,11 +96,15 @@ vi.mock('react-i18next', async () => {
           errors?: string | number
           warnings?: string
           count?: number
+          fuel?: string
+          volume?: string
+          pct?: number | null
         },
       ) => {
         // The import lists' separator reads as the English it ships as.
         if (key === 'vehicles:detail.misc.importClauseSeparator') return ', '
-        if (key.startsWith('fuelList.tankEthanol')) return en(key, options)
+        // The fuel line badges read the shipped English too.
+        if (key.startsWith('fuelList.tankEthanol') || key.startsWith('fuelList.line')) return en(key, options)
         if (options?.message !== undefined) {
           return `${key} (${options.message} | ${options.errors ?? options.warnings})`
         }
@@ -970,10 +974,15 @@ describe('FuelRecordList: third-party imports ask for units and decimals (G5a-82
 
 describe('FuelRecordList: tank ethanol column and the LiveLink chip (ethanol blend)', () => {
   const VIN = DEFAULT_PROPS.vin
-  // Page order newest first, ids NOT ascending, so the batch's sort shows.
-  const A = { ...record, id: 21, date: '2026-03-01', notes: null, tank_ethanol_pct: null } as unknown as FuelRecord
-  const B = { ...record, id: 15, date: '2026-02-01', notes: null, tank_ethanol_pct: 42 } as unknown as FuelRecord
-  const C = { ...record, id: 9, date: '2026-01-01', notes: null, tank_ethanol_pct: null } as unknown as FuelRecord
+  // Page order newest first, ids NOT ascending, so the batch's sort shows. Each is a lined
+  // fill (#344), so the chip's save is shown to work there too.
+  const LINES: FuelRecord['lines'] = [
+    { fuel_type: 'e85', ethanol_pct: 70, liters: '26.500', price_per_unit: '1.0000', cost: '26.50' },
+    { fuel_type: 'gasoline', ethanol_pct: 10, liters: '20.818', price_per_unit: '0.8250', cost: '17.25' },
+  ]
+  const A = { ...record, id: 21, date: '2026-03-01', notes: null, tank_ethanol_pct: null, lines: LINES } as unknown as FuelRecord
+  const B = { ...record, id: 15, date: '2026-02-01', notes: null, tank_ethanol_pct: 42, lines: LINES } as unknown as FuelRecord
+  const C = { ...record, id: 9, date: '2026-01-01', notes: null, tank_ethanol_pct: null, lines: LINES } as unknown as FuelRecord
 
   function reading(ethanol_pct: number): TankEthanolReading {
     return {
@@ -1195,5 +1204,88 @@ describe('FuelRecordList: tank ethanol column and the LiveLink chip (ethanol ble
       await waitFor(() => expect(chipIn(2)).toBeEnabled())
       expect(toast.error).toHaveBeenCalledTimes(1)
     })
+  })
+})
+
+describe('FuelRecordList: a fill-up with more than one fuel (#344)', () => {
+  const VIN = DEFAULT_PROPS.vin
+
+  function showRows(rows: FuelRecord[]): void {
+    useFuelRecordsMock.mockReturnValue({
+      data: { records: rows, total: rows.length, average_l_per_100km: null },
+      isLoading: false,
+      error: null,
+    })
+  }
+
+  async function renderList(): Promise<void> {
+    render(<FuelRecordList {...DEFAULT_PROPS} />, { wrapper: withConfirm })
+    await waitFor(() => expect(apiGetMock).toHaveBeenCalledWith(`/vehicles/${VIN}`))
+    await act(async () => {})
+  }
+
+  /** The Volume cell of the nth row on the page. */
+  function volumeCell(row: number): HTMLElement {
+    const headers = within(table()).getAllByRole('columnheader')
+    const column = headers.findIndex((header) => header.textContent?.startsWith('fuelList.volumeUnit'))
+    expect(column).toBeGreaterThanOrEqual(0)
+    return within(within(table()).getAllByRole('row')[row + 1]).getAllByRole('cell')[column]
+  }
+
+  const badges = (cell: HTMLElement): string[] =>
+    Array.from(within(cell).getByRole('group', { name: 'Fuels in this fill-up' }).children, (badge) => badge.textContent ?? '')
+
+  const lined = (lines: FuelRecord['lines']): FuelRecord =>
+    ({ ...record, id: 31, liters: '46.400', is_hauling: false, lines }) as unknown as FuelRecord
+
+  it('shows one badge per fuel under the total, in pump order', async () => {
+    showRows([
+      lined([
+        { fuel_type: 'e85', ethanol_pct: 70, liters: '26.500', price_per_unit: '1.0000', cost: '26.50' },
+        { fuel_type: 'gasoline', ethanol_pct: 10, liters: '19.900', price_per_unit: '1.0000', cost: '19.90' },
+      ]),
+    ])
+    await renderList()
+    expect(volumeCell(0)).toHaveTextContent(/^46\.40 L/)
+    expect(badges(volumeCell(0))).toEqual(['E70 26.5 L', 'E10 19.9 L'])
+  })
+
+  it('names a fuel with no ethanol figure by its fuel', async () => {
+    showRows([
+      lined([
+        { fuel_type: 'e85', ethanol_pct: null, liters: '26.500', price_per_unit: '1.0000', cost: '26.50' },
+        { fuel_type: 'gasoline', ethanol_pct: null, liters: '19.900', price_per_unit: '1.0000', cost: '19.90' },
+      ]),
+    ])
+    await renderList()
+    expect(badges(volumeCell(0))).toEqual(['E85 26.5 L', 'Gasoline 19.9 L'])
+  })
+
+  it('reads the litres in the reader\'s gallon', async () => {
+    unitPrefMock.units = UK_IMPERIAL_UNITS
+    showRows([
+      lined([
+        { fuel_type: 'e85', ethanol_pct: 70, liters: '27.277', price_per_unit: '1.0000', cost: '27.28' },
+        { fuel_type: 'gasoline', ethanol_pct: 10, liters: '18.184', price_per_unit: '1.0000', cost: '18.18' },
+      ]),
+    ])
+    await renderList()
+    expect(badges(volumeCell(0))).toEqual(['E70 6.0 gal (UK)', 'E10 4.0 gal (UK)'])
+  })
+
+  // Regression guards, these two: nothing drew badges before Task 8.
+  it('a single fill shows no badge', async () => {
+    showRows([{ ...record, lines: [] } as FuelRecord])
+    await renderList()
+    expect(volumeCell(0)).toHaveTextContent(/^47\.32 L$/)
+    expect(within(volumeCell(0)).queryByRole('group')).not.toBeInTheDocument()
+  })
+
+  it('a record with no lines key, cached from before, reads as a single fill', async () => {
+    const { lines: _lines, ...older } = record
+    showRows([older as FuelRecord])
+    await renderList()
+    expect(volumeCell(0)).toHaveTextContent(/^47\.32 L$/)
+    expect(within(volumeCell(0)).queryByRole('group')).not.toBeInTheDocument()
   })
 })

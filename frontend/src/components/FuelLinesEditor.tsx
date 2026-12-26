@@ -4,7 +4,9 @@
  *
  * `useFuelLines` owns the field array and each line's canonical origins, so an
  * untouched gallon line sends back its stored litres. `FuelLinesEditor` draws the
- * lines and the read-only sums that stand in for the top boxes in lines mode.
+ * lines and the read-only sums that stand in for the top boxes in lines mode, and on a
+ * car that isn't flex any more, the stored lines and the way back to one fuel.
+ * `PumpedBlendHint` is the blend that went in at the pump, shown by the tank box.
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -19,6 +21,7 @@ import {
   type UseFormSubscribe,
 } from 'react-hook-form'
 import { FUEL_LINE_TYPES, type FuelRecordFormData } from '../schemas/fuel'
+import type { FuelType } from '../constants/fuel'
 import type { FuelLineIn, FuelLineOut } from '../types/fuel'
 import type { UnitSet } from '../types/units'
 import {
@@ -31,6 +34,7 @@ import {
 } from '../utils/decimalSafe'
 import { canonicalFromUnitField, seedUnitField, type QuantityFormat, type UnitFieldOrigin } from '../utils/unitFormat'
 import { lineGross, netFromGross, pricePerLitre, pumpTotal, sumCents, sumLitres } from '../utils/fuelLineMoney'
+import { scaled } from '../utils/exactDecimal'
 import { useCurrencyPreference } from '../hooks/useCurrencyPreference'
 import { useOnUserEdit } from '../hooks/useOnUserEdit'
 import CurrencyInput from './common/CurrencyInput'
@@ -68,6 +72,32 @@ const LINE_AMOUNTS = [0, 1, 2].flatMap((index) =>
 
 const isLineFuel = (fuel: unknown): fuel is FuelLineIn['fuel_type'] =>
   (FUEL_LINE_TYPES as readonly unknown[]).includes(fuel)
+
+/** A line's litres as the save sends them, read back through its origin. */
+function lineLitres(line: FuelLineValues | undefined, origin: FuelLineOrigins | undefined, volume: QuantityFormat): number | null {
+  return origin ? toLitersWirePrecision(canonicalFromUnitField(readNumber(line?.liters), origin.liters, volume)) : null
+}
+
+/**
+ * The blend that went in at the pump: each fuel's ethanol weighted by its litres, half up
+ * to a whole percent (R22). Only with 2 or more fuels that all give litres above 0 and a
+ * whole-number ethanol figure.
+ */
+export function pumpedBlendPct(parts: ReadonlyArray<{ liters: number | null; ethanol: unknown }>): number | undefined {
+  if (parts.length < 2) return undefined
+  let weighted = 0n
+  let total = 0n
+  for (const { liters, ethanol } of parts) {
+    const millilitres = liters === null ? 0n : scaled(liters, 3)
+    // No figure reads as NaN, which isInteger refuses like a fraction.
+    const pct = readNumber(ethanol) ?? Number.NaN
+    if (millilitres <= 0n || !Number.isInteger(pct)) return undefined
+    weighted += millilitres * BigInt(pct)
+    total += millilitres
+  }
+  // Integer division rounded half up.
+  return Number((weighted * 2n + total) / (total * 2n))
+}
 
 /**
  * A stored record's lines as the form seeds them, each with its own origins: the
@@ -223,6 +253,11 @@ interface FuelLinesEditorProps {
   volumeUnit: string
   /** Lines are edited only on a flex fuel vehicle; anywhere else they're shown as stored. */
   editable: boolean
+  /**
+   * Set once the vehicle has said it isn't flex any more: the lines show as stored, and the
+   * fill-up can be made one of the vehicle's fuels, or null for not sure.
+   */
+  convert?: { fuels: readonly FuelType[]; onConvert: (fuel: FuelType | null) => void }
   addBlocked: boolean
   onAdd: () => void
   onRemove: (index: number) => void
@@ -239,6 +274,7 @@ export default function FuelLinesEditor({
   volume,
   volumeUnit,
   editable,
+  convert,
   addBlocked,
   onAdd,
   onRemove,
@@ -246,6 +282,7 @@ export default function FuelLinesEditor({
 }: FuelLinesEditorProps) {
   const { t } = useTranslation('forms')
   const { formatCurrency } = useCurrencyPreference()
+  const [askingFuel, setAskingFuel] = useState(false)
   const live = useWatch({ control, name: 'lines' }) ?? []
   const rebate = readNumber(useWatch({ control, name: 'rebate' }))
   const priceLabel = `${t('fuel.pricePer')} ${volumeUnit}`
@@ -253,15 +290,28 @@ export default function FuelLinesEditor({
   // Litres as the save sends them, and the price the server works out from them (R6).
   const litres = sumLitres(
     live.flatMap((line, index) => {
-      const origin = lines.origins[index]
-      const canonical = origin ? canonicalFromUnitField(readNumber(line?.liters), origin.liters, volume) : null
-      const wire = toLitersWirePrecision(canonical)
+      const wire = lineLitres(line, lines.origins[index], volume)
       return wire === null ? [] : [wire]
     })
   )
   const gross = sumCents(live.flatMap((line) => lineGross(line) ?? []))
   const perLitre = pricePerLitre(gross, litres)
   const shownPrice = perLitre === undefined ? undefined : readNumber(seedPriceField(perLitre, units, 'per_volume').display)
+  const priceDigits = priceFieldDecimals(units, 'per_volume')
+  // Each key spelled out, so every label is a literal key.
+  const fuelLabel = (fuel: FuelType): string =>
+    ({
+      gasoline: t('fuel.fuelTypes.gasoline'),
+      diesel: t('fuel.fuelTypes.diesel'),
+      electric: t('fuel.fuelTypes.electric'),
+      hybrid: t('fuel.fuelTypes.hybrid'),
+      plugin_hybrid: t('fuel.fuelTypes.plugin_hybrid'),
+      e85: t('fuel.fuelTypes.e85'),
+      propane_lpg: t('fuel.fuelTypes.propane_lpg'),
+      cng: t('fuel.fuelTypes.cng'),
+      hydrogen: t('fuel.fuelTypes.hydrogen'),
+      other: t('fuel.fuelTypes.other'),
+    })[fuel]
 
   return (
     <div className="space-y-3">
@@ -280,14 +330,74 @@ export default function FuelLinesEditor({
           <div>
             <dt className="text-xs text-text-mute">{priceLabel}</dt>
             <dd id="fuel-lines-price" className="text-sm font-medium text-text">
-              {formatCurrency(shownPrice, { fractionDigits: priceFieldDecimals(units, 'per_volume'), zeroIsValid: true })}
+              {formatCurrency(shownPrice, { fractionDigits: priceDigits, zeroIsValid: true })}
             </dd>
           </div>
         </dl>
         <p className="mt-1 text-xs text-text-mute">{t('fuel.fuelLinesSumHint')}</p>
       </div>
 
-      {lines.fields.map((field, index) => {
+      {convert && (
+        <div className="space-y-2">
+          <p className="text-sm text-text-mute">{t('fuel.fuelLinesLocked')}</p>
+          <Button size="sm" variant="secondary" aria-expanded={askingFuel} disabled={disabled} onClick={() => setAskingFuel((open) => !open)}>
+            {t('fuel.convertToSingleFuel')}
+          </Button>
+          {askingFuel && (
+            <div role="group" aria-labelledby="fuel-convert-question" className="space-y-2 rounded-lg border border-border p-3">
+              <p id="fuel-convert-question" className="text-sm font-medium text-text">{t('fuel.convertFuelQuestion')}</p>
+              <div className="flex flex-wrap gap-2">
+                {convert.fuels.map((fuel) => (
+                  <Button key={fuel} size="sm" variant="secondary" disabled={disabled} onClick={() => convert.onConvert(fuel)}>
+                    {fuelLabel(fuel)}
+                  </Button>
+                ))}
+                <Button size="sm" variant="ghost" disabled={disabled} onClick={() => convert.onConvert(null)}>
+                  {t('fuel.convertFuelUnknown')}
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Locked lines are the stored fill-up, so they read as text with nothing to type in. */}
+      {convert ? lines.fields.map((field, index) => {
+        const line = live[index]
+        return (
+          <div key={field.id} id={`fuel-line-${index}`} className="rounded-lg border border-border p-3">
+            <span className="text-sm font-medium text-text">{t('fuel.fuelLineTitle', { number: index + 1 })}</span>
+            <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3">
+              <div>
+                <dt className="text-xs text-text-mute">{t('fuel.fuelLineFuel')}</dt>
+                <dd className="text-sm text-text">
+                  {line?.fuel_type === 'e85' ? t('fuel.fuelTypes.e85') : line?.fuel_type === 'gasoline' ? t('fuel.fuelTypes.gasoline') : null}
+                </dd>
+              </div>
+              {line?.ethanol_pct != null && (
+                <div>
+                  <dt className="text-xs text-text-mute">{t('fuel.fuelLinePumpEthanol')}</dt>
+                  <dd className="text-sm text-text">{line.ethanol_pct}</dd>
+                </div>
+              )}
+              <div>
+                <dt className="text-xs text-text-mute">{t('fuel.volume')}</dt>
+                <dd className="text-sm text-text">{volume.formatPrimary(lineLitres(line, lines.origins[index], volume))}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-text-mute">{priceLabel}</dt>
+                <dd className="text-sm text-text">
+                  {formatCurrency(readNumber(line?.price_per_unit), { fractionDigits: priceDigits, zeroIsValid: true })}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-text-mute">{t('common:totalCost')}</dt>
+                <dd className="text-sm text-text">{formatCurrency(readNumber(line?.cost), { zeroIsValid: true })}</dd>
+              </div>
+            </dl>
+          </div>
+        )
+      }) : lines.fields.map((field, index) => {
         const rowErrors = errors?.[index]
         const id = (name: string): string => `fuel-line-${index}-${name}`
         return (
@@ -368,6 +478,31 @@ export default function FuelLinesEditor({
       {editable && lines.fields.length < MAX_FUEL_LINES && (
         <AddFuelLineButton blocked={addBlocked} disabled={disabled} onAdd={onAdd} />
       )}
+    </div>
+  )
+}
+
+interface PumpedBlendHintProps {
+  lines: FuelLines
+  control: Control<FuelRecordFormData>
+  volume: QuantityFormat
+}
+
+/**
+ * What went in at the pump, under the tank box. Nothing writes it into the box: the
+ * tank still held older fuel, so its blend can differ.
+ */
+export function PumpedBlendHint({ lines, control, volume }: PumpedBlendHintProps) {
+  const { t } = useTranslation('forms')
+  const live = useWatch({ control, name: 'lines' }) ?? []
+  const pct = pumpedBlendPct(
+    live.map((line, index) => ({ liters: lineLitres(line, lines.origins[index], volume), ethanol: line?.ethanol_pct }))
+  )
+  if (pct === undefined) return null
+  return (
+    <div>
+      <p className="text-sm text-text">{t('fuel.pumpedBlend', { pct })}</p>
+      <p className="text-xs text-text-mute">{t('fuel.pumpedBlendHint')}</p>
     </div>
   )
 }

@@ -22,6 +22,7 @@ import {
   isFuelGrade,
   isFuelType,
   type FuelGrade,
+  type FuelType,
 } from '../constants/fuel'
 import { useResolvedCountry } from '../hooks/useResolvedCountry'
 import { useCountryProfile } from '../hooks/queries/useCountryProfile'
@@ -32,6 +33,7 @@ import FuelLinesEditor, {
   EMPTY_FUEL_LINE,
   EMPTY_LINE_ORIGINS,
   fuelLinesChanged,
+  PumpedBlendHint,
   seedFuelLines,
   useFuelLines,
 } from './FuelLinesEditor'
@@ -72,7 +74,7 @@ import {
   type QuantityFormat,
   type UnitFieldOrigin,
 } from '../utils/unitFormat'
-import { grossFromNet, lineGross, netFromGross, pumpTotal } from '../utils/fuelLineMoney'
+import { grossFromNet, lineGross, netFromGross, pumpTotal, sumCents } from '../utils/fuelLineMoney'
 import { useOnUserEdit } from '../hooks/useOnUserEdit'
 import { getUsageTracking } from '../utils/usageTracking'
 import CurrencyInput from './common/CurrencyInput'
@@ -1321,6 +1323,20 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     setValue('cost', gross === undefined ? undefined : netFromGross(gross, readNumber(getValues('rebate'))))
     fuelLines.clearLines()
   }
+
+  // Lines on a car that isn't flex any more stay as stored, with a way back to one fuel. Not
+  // before the vehicle answers or when it fails, when isFlexFuel is only a default (F-3).
+  const linesLocked = vehicleLoaded && !vehicleFailed && !isFlexFuel
+  const convertFuels = [...new Set(fuels.filter(isFuelType))]
+
+  /** Back to one fuel: the top boxes never left the stored fill-up, so only the total and the fuel move. */
+  const convertToSingleFuel = (fuel: FuelType | null): void => {
+    // The stored fuels' gross less the rebate as it reads now, since that could be edited in lines mode.
+    setValue('cost', netFromGross(sumCents((record?.lines ?? []).map((line) => line.cost)), readNumber(getValues('rebate'))))
+    // Not sure goes out as null, so the stored blend label goes.
+    setValue('fuel_type_used', fuel ?? undefined)
+    fuelLines.clearLines()
+  }
   // What LiveLink read after this fill-up, asked with what the save would send so the server
   // places the same fill: the time to the minute on the form's date, the odometer in canonical
   // km through the same origin, and the full-tank flag.
@@ -1670,6 +1686,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
         ...(showDieselGrade && gradesShown ? [] : ['diesel_grade']),
         ...(showPlainGradeSelect && gradesShown ? [] : ['fuel_grade']),
         ...(showTankEthanol ? [] : ['tank_ethanol_pct']),
+        // Lines mode doesn't show the boxes the server works out from the lines (R26).
+        ...(lined ? DERIVED_FROM_LINES : []),
       ])
       const { parsed, attached, unhandled } = applyServerErrors<FuelRecordFormData>(setFieldError, err, ([
         'date',
@@ -2047,13 +2065,25 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
                       .join(' · ') || t('fuel.receiptDraftEmpty')}
                   </p>
                   <div className="flex gap-2">
-                    <Button size="sm" variant="primary" onClick={acceptReceiptDraft}>
+                    {/* A draft holds one fuel, and in lines mode the top boxes it fills aren't the fill-up (R23). */}
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onClick={acceptReceiptDraft}
+                      disabled={linesMode}
+                      aria-describedby={linesMode ? 'fuel-receipt-lines-disabled' : undefined}
+                    >
                       {t('fuel.receiptDraftAccept')}
                     </Button>
                     <Button size="sm" variant="secondary" onClick={() => setReceiptDraft(null)}>
                       {t('fuel.receiptDraftDismiss')}
                     </Button>
                   </div>
+                  {linesMode && (
+                    <p id="fuel-receipt-lines-disabled" className="text-xs text-text-mute">
+                      {t('fuel.receiptLinesDisabled')}
+                    </p>
+                  )}
                 </div>
               )}
             </div>
@@ -2110,6 +2140,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
               volume={u.volume}
               volumeUnit={UnitFormatter.getVolumeUnit(units)}
               editable={isFlexFuel}
+              convert={linesLocked ? { fuels: convertFuels, onConvert: convertToSingleFuel } : undefined}
               addBlocked={addLineBlocked}
               onAdd={addFuelLine}
               onRemove={removeFuelLine}
@@ -2446,6 +2477,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
                   <NumberInput id="tank_ethanol_pct" {...registerDecimal(register, 'tank_ethanol_pct')} invalid={!!errors.tank_ethanol_pct} disabled={isSubmitting} />
                 </Field>
               </div>
+              {/* What went in at the pump, which the tank's blend can differ from. It needs 2+ fuels (R22). */}
+              <PumpedBlendHint lines={fuelLines} control={control} volume={u.volume} />
               {shownTankSuggestion != null && (
                 <div className="rounded-md border border-(--accent-line) bg-(--accent-soft) p-2 flex items-center justify-between gap-2">
                   <p className="text-xs text-text">{tankSuggestionText(shownTankSuggestion)}</p>
