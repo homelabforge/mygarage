@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor } from '../../__tests__/test-utils'
 import userEvent from '@testing-library/user-event'
 
@@ -13,8 +13,10 @@ vi.mock('../../services/api', () => ({
     patch: (...args: unknown[]) => apiPatch(...args),
   },
 }))
+// Mutable so the yen test can switch the currency.
+const currency = vi.hoisted(() => ({ code: 'USD' }))
 vi.mock('../../hooks/useCurrencyPreference', () => ({
-  useCurrencyPreference: () => ({ currencyCode: 'USD', locale: 'en-US', formatCurrency: vi.fn() }),
+  useCurrencyPreference: () => ({ currencyCode: currency.code, locale: 'en-US', formatCurrency: vi.fn() }),
 }))
 vi.mock('../../hooks/useUnitPreference', async () => {
   const { METRIC_UNITS } = await import('@/__tests__/factories')
@@ -498,5 +500,51 @@ describe('WindowStickerUpload: the size cap (B5-7)', () => {
 
     expect(screen.queryByText('windowSticker.misc.fileTooLargeLimit')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'windowSticker.uploadAndExtract' })).toBeEnabled()
+  })
+})
+
+// The review seeds what the read stored, so its money shows the currency's decimals.
+// The save still compares it as an amount, so an untouched review sends nothing.
+describe("WindowStickerUpload: a read price shows the currency's decimals", () => {
+  afterEach(() => {
+    currency.code = 'USD'
+  })
+
+  const saveUntouched = async (user: ReturnType<typeof userEvent.setup>): Promise<void> => {
+    await user.click(screen.getByRole('button', { name: 'windowSticker.misc.saveData' }))
+    expect(await screen.findByText('windowSticker.misc.saveSuccess')).toBeInTheDocument()
+    expect(apiPatch).not.toHaveBeenCalled()
+  }
+
+  it('a read MSRP shows with its cents, and an untouched save finishes without a PATCH', async () => {
+    apiPost.mockResolvedValueOnce({ data: { msrp_base: 30000 } })
+    const user = userEvent.setup({ applyAccept: false })
+    render(<WindowStickerUpload vin="V1" onSuccess={vi.fn()} onClose={vi.fn()} />)
+    await uploadAndReachEditScreen(user)
+    expect(screen.getByLabelText('detail.misc.basePrice ($)')).toHaveValue('30000.00')
+
+    await saveUntouched(user)
+  })
+
+  it('yen: a read MSRP shows no cents, and an untouched save finishes without a PATCH', async () => {
+    currency.code = 'JPY'
+    apiPost.mockResolvedValueOnce({ data: { msrp_base: '4500000.00' } })
+    const user = userEvent.setup({ applyAccept: false })
+    render(<WindowStickerUpload vin="V1" onSuccess={vi.fn()} onClose={vi.fn()} />)
+    await uploadAndReachEditScreen(user)
+    expect(screen.getByLabelText('detail.misc.basePrice (¥)')).toHaveValue('4500000')
+
+    await saveUntouched(user)
+  })
+
+  // Regression guard: main shows it as stored too. Without the finite check it would show NaN.
+  it("a read MSRP that isn't a number shows as read, and an untouched save finishes without a PATCH", async () => {
+    apiPost.mockResolvedValueOnce({ data: { msrp_base: 'n/a' } })
+    const user = userEvent.setup({ applyAccept: false })
+    render(<WindowStickerUpload vin="V1" onSuccess={vi.fn()} onClose={vi.fn()} />)
+    await uploadAndReachEditScreen(user)
+    expect(screen.getByLabelText('detail.misc.basePrice ($)')).toHaveValue('n/a')
+
+    await saveUntouched(user)
   })
 })

@@ -35,8 +35,10 @@ vi.mock('../../hooks/useReminders', () => ({
   useMaintenanceTypes: () => ({ data: [] }),
   invalidateMaintenanceQueries: () => {},
 }))
+// Mutable so the yen read can switch the currency.
+const currency = vi.hoisted(() => ({ code: 'USD' }))
 vi.mock('../../hooks/useCurrencyPreference', () => ({
-  useCurrencyPreference: () => ({ currencyCode: 'USD', locale: 'en-US', formatCurrency: () => '$0.00' }),
+  useCurrencyPreference: () => ({ currencyCode: currency.code, locale: 'en-US', formatCurrency: () => '$0.00' }),
 }))
 vi.mock('../../hooks/queries/useSupplies', () => ({
   useSupplies: () => ({ data: { supplies: [], total: 0 }, isSuccess: true, isLoading: false, isError: false }),
@@ -126,7 +128,7 @@ describe('ServiceVisitForm: read invoice', () => {
     expect(toast.warning).not.toHaveBeenCalled()
     expect(input('service-date').value).toBe('2025-11-19')
     expect(input('service-odometer').value).toBe('112625')
-    expect(input('tax-amount').value).toBe('15')
+    expect(input('tax-amount').value).toBe('15.00')
     expect(screen.getByTestId('vendor-search').dataset.value).toBe('1')
     expect(screen.getByDisplayValue('Water Pump')).toBeInTheDocument()
     expect(screen.getByDisplayValue('Fit pump')).toBeInTheDocument()
@@ -226,7 +228,7 @@ describe('ServiceVisitForm: read invoice', () => {
     )
     await readWith()
     await waitFor(() => expect(screen.getByTestId('invoice-fees')).toBeInTheDocument())
-    expect(input('misc-fees').value).toBe('12.5')
+    expect(input('misc-fees').value).toBe('12.50')
     expect(screen.queryByDisplayValue('Environmental levy')).not.toBeInTheDocument()
 
     fireEvent.submit(screen.getByRole('dialog').querySelector('form') as HTMLFormElement)
@@ -235,6 +237,31 @@ describe('ServiceVisitForm: read invoice', () => {
     )
     const created = mockedApiPost.mock.calls.find(([url]) => url === `/vehicles/${VIN}/service-visits`)?.[1]
     expect(created).toMatchObject({ misc_fees: 12.5, tax_amount: 15 })
+  })
+
+  describe('in a currency with no cents', () => {
+    afterEach(() => {
+      currency.code = 'USD'
+    })
+
+    it("yen: an invoice's tax and fees show no cents, and the save sends the same numbers", async () => {
+      // Guard: main shows these too, but a box stuck at 2 places doesn't.
+      currency.code = 'JPY'
+      routePosts(() =>
+        Promise.resolve({ data: { ...READ, draft: { ...READ.draft, tax_amount: '1500.00', misc_fees: '300.00' } } })
+      )
+      await readWith()
+      await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
+      expect(input('tax-amount').value).toBe('1500')
+      expect(input('misc-fees').value).toBe('300')
+
+      fireEvent.submit(screen.getByRole('dialog').querySelector('form') as HTMLFormElement)
+      await waitFor(() =>
+        expect(mockedApiPost).toHaveBeenCalledWith(`/vehicles/${VIN}/service-visits`, expect.anything())
+      )
+      const created = mockedApiPost.mock.calls.find(([url]) => url === `/vehicles/${VIN}/service-visits`)?.[1]
+      expect(created).toMatchObject({ tax_amount: 1500, misc_fees: 300 })
+    })
   })
 
   const READ_AGAIN = {
@@ -288,7 +315,7 @@ describe('ServiceVisitForm: read invoice', () => {
 
     await answer('service.invoiceReplace')
 
-    expect(input('tax-amount').value).toBe('16')
+    expect(input('tax-amount').value).toBe('16.00')
     const created = await submitted()
     expect(created.line_items.map((l) => [l.description, l.cost])).toEqual([['Water Pump (re-read)', 100]])
     expect(created).toMatchObject({ tax_amount: 16 })
@@ -301,7 +328,7 @@ describe('ServiceVisitForm: read invoice', () => {
 
     await answer('service.invoiceReplace')
 
-    expect(input('tax-amount').value).toBe('16')
+    expect(input('tax-amount').value).toBe('16.00')
   })
 
   it('asks even when the first read\'s lines were deleted, so its tax is not counted twice', async () => {
@@ -315,7 +342,7 @@ describe('ServiceVisitForm: read invoice', () => {
 
     await answer('service.invoiceReplace')
 
-    expect(input('tax-amount').value).toBe('16')
+    expect(input('tax-amount').value).toBe('16.00')
   })
 
   it('Add keeps both reads, and their tax', async () => {
@@ -324,7 +351,7 @@ describe('ServiceVisitForm: read invoice', () => {
 
     await answer('service.invoiceAdd')
 
-    expect(input('tax-amount').value).toBe('31')
+    expect(input('tax-amount').value).toBe('31.00')
     const created = await submitted()
     expect(created.line_items.map((l) => l.description)).toEqual(['Water Pump', 'Fit pump', 'Water Pump (re-read)'])
     expect(created).toMatchObject({ tax_amount: 31 })
@@ -336,7 +363,7 @@ describe('ServiceVisitForm: read invoice', () => {
 
     await answer('common:cancel')
 
-    expect(input('tax-amount').value).toBe('15')
+    expect(input('tax-amount').value).toBe('15.00')
     expect(screen.queryByDisplayValue('Water Pump (re-read)')).not.toBeInTheDocument()
   })
 
@@ -344,7 +371,7 @@ describe('ServiceVisitForm: read invoice', () => {
     // Typed from the paper, then read: the same tax, not twice.
     await readWith()
     await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
-    expect(input('tax-amount').value).toBe('15')
+    expect(input('tax-amount').value).toBe('15.00')
 
     let resolveRead: (value: unknown) => void = () => {}
     routePosts(() => new Promise((resolve) => (resolveRead = resolve)))
@@ -353,7 +380,7 @@ describe('ServiceVisitForm: read invoice', () => {
     fireEvent.change(input('tax-amount'), { target: { value: '15' } })
     resolveRead({ data: READ })
     await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
-    expect(input('tax-amount').value).toBe('15')
+    expect(input('tax-amount').value).toBe('15.00')
     expect(await submitted()).toMatchObject({ tax_amount: 15 })
   })
 
@@ -369,7 +396,7 @@ describe('ServiceVisitForm: read invoice', () => {
     resolveRead({ data: READ })
 
     await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
-    expect(input('tax-amount').value).toBe('25')
+    expect(input('tax-amount').value).toBe('25.00')
     const created = await submitted()
     expect(created).toMatchObject({ tax_amount: 25 })
     expect(created.line_items.map((l) => l.description)).toEqual(['Oil change', 'Water Pump', 'Fit pump'])
@@ -402,10 +429,10 @@ describe('ServiceVisitForm: read invoice', () => {
     await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
     await readAgain()
     await answer('service.invoiceReplace')
-    expect(input('misc-fees').value).toBe('5')
+    expect(input('misc-fees').value).toBe('5.00')
     await readAgain()
     await answer('service.invoiceAdd')
-    expect(input('misc-fees').value).toBe('10')
+    expect(input('misc-fees').value).toBe('10.00')
     expect(await submitted()).toMatchObject({ misc_fees: 10 })
   })
 
@@ -446,7 +473,7 @@ describe('ServiceVisitForm: read invoice', () => {
     await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
     await readAgain()
     await answer('service.invoiceReplace')
-    expect(input('tax-amount').value).toBe('16')
+    expect(input('tax-amount').value).toBe('16.00')
     await readAgain()
     await answer('service.invoiceReplace')
 
@@ -647,7 +674,7 @@ describe('ServiceVisitForm: read invoice', () => {
       const file = new File(['%PDF-1.4'], 'jeep.pdf', { type: 'application/pdf' })
       fireEvent.change(await screen.findByTestId('service-invoice-file'), { target: { files: [file] } })
       await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
-      expect(input('tax-amount').value).toBe('15')
+      expect(input('tax-amount').value).toBe('15.00')
       act(() => {
         setActiveDecimalSeparator('comma')
       })
@@ -678,7 +705,7 @@ describe('ServiceVisitForm: read invoice', () => {
     fireEvent.change(input('tax-amount'), { target: { value: 'abc' } })
     resolveRead({ data: READ })
     await waitFor(() => expect(screen.getByTestId('invoice-summary')).toBeInTheDocument())
-    expect(input('tax-amount').value).toBe('15')
+    expect(input('tax-amount').value).toBe('15.00')
   })
 
   it('an invoice number typed before the read is kept', async () => {
