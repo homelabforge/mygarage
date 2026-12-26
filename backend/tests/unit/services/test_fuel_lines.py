@@ -100,10 +100,17 @@ def test_a_line_with_neither_price_nor_total_is_named_from_one() -> None:
 
 
 def test_a_line_is_named_by_the_number_it_was_given() -> None:
-    """The CSV importer passes the file's group numbers, which can skip one."""
+    """A CSV row can name its lines by the file's group numbers, which can skip one."""
     with pytest.raises(FuelLinesError) as caught:
         settle_lines([_in(cost="10.00"), _in()], numbers=(1, 3))
     assert str(caught.value) == "Fuel 3 needs a price or a total"
+
+
+@pytest.mark.parametrize("numbers", [(1,), (1, 2, 3)])
+def test_numbers_that_dont_fit_the_lines_are_a_callers_mistake(numbers: tuple[int, ...]) -> None:
+    """A TypeError: zip's ValueError would pass for a FuelLinesError and show as a row error."""
+    with pytest.raises(TypeError, match="numbers for 2 lines"):
+        settle_lines([_in(cost="10.00"), _in(cost="12.00")], numbers=numbers)
 
 
 # ---------------------------------------------------------------------------
@@ -231,6 +238,12 @@ def test_a_parent_price_past_its_column_is_refused() -> None:
     assert (str(error), error.field) == (BOUNDS, "price_per_unit")
 
 
+def test_no_lines_have_no_parent() -> None:
+    """A caller's mistake gets a TypeError saying so, not a 0/0 InvalidOperation."""
+    with pytest.raises(TypeError, match="got none"):
+        derive_parent((), None)
+
+
 # ---------------------------------------------------------------------------
 # check_compatible
 # ---------------------------------------------------------------------------
@@ -326,7 +339,7 @@ def test_an_update_resolves_to_one_case(
     assert (update.kind, update.lines) == (kind, lines)
 
 
-def test_a_replacement_is_settled_before_its_compared() -> None:
+def test_a_replacement_is_settled_before_it_is_compared() -> None:
     """A replacement with a line missing both price and total is refused, not stored."""
     with pytest.raises(FuelLinesError, match="Fuel 2 needs a price or a total"):
         resolve_line_update(STORED, [PRICE_ONLY[0], _in()], True)

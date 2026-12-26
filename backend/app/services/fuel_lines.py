@@ -179,6 +179,10 @@ def settle_lines(
     `numbers` is what each line is called in its errors, 1 up by default, so a
     CSV row's errors can use the file's own group numbers.
     """
+    # A caller's mistake, so a TypeError. zip's ValueError would pass for a
+    # FuelLinesError (one of those) and reach the user as a row error.
+    if numbers is not None and len(numbers) != len(lines):
+        raise TypeError(f"settle_lines got {len(numbers)} numbers for {len(lines)} lines")
     if not lines:
         return ()
     if not LINES_MIN <= len(lines) <= LINES_MAX:
@@ -194,6 +198,9 @@ def derive_parent(lines: tuple[LineValues, ...], rebate: Decimal | None) -> Deri
     price is the gross one. E85 labels a gasoline and E85 mix; lines of one
     fuel give that fuel.
     """
+    # Only settled lines have a parent. None is a caller's mistake, not a 0/0.
+    if not lines:
+        raise TypeError("derive_parent needs the settled lines, and got none")
     liters = sum((line.liters for line in lines), Decimal(0))
     gross = sum((line.cost for line in lines), Decimal(0))
     if liters > LITERS_MAX:
