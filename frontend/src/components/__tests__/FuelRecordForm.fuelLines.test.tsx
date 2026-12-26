@@ -2723,3 +2723,76 @@ describe('Local test 1. the summary keeps up with a line typed a key at a time',
     expect(summary('price')).toBe('$2.886')
   })
 })
+
+describe('Local test 1 follow-up. the summary keeps up after a remove, a collapse or a re-add', () => {
+  // Fuel 3 starts empty, so after fuel 2 goes it's the one typed in as fuel 2.
+  it('US gallons: three fuels, the middle one removed, then the new fuel 2 typed a key at a time: $20.20 at $2.886', async () => {
+    unitState.units = IMPERIAL_UNITS
+    render(<FuelRecordForm {...PROPS} />)
+    await created()
+    await addFuel()
+    type(line(0, 'fuel_type'), 'e85')
+    typeKeys(line(0, 'liters'), '5')
+    typeKeys(line(0, 'price_per_unit'), '2.799')
+    type(line(1, 'fuel_type'), 'gasoline')
+    typeKeys(line(1, 'liters'), '3')
+    typeKeys(line(1, 'price_per_unit'), '3.199')
+    await addFuel()
+    fireEvent.click(removeButton(2))
+    await waitFor(() => expect(line(2, 'liters')).toBeNull())
+    expect(line(1, 'liters')?.value).toBe('')
+
+    type(line(1, 'fuel_type'), 'gasoline')
+    typeKeys(line(1, 'liters'), '2')
+    typeKeys(line(1, 'price_per_unit'), '3.099')
+
+    await waitFor(() => expect(line(1, 'cost')?.value).toBe('6.2'))
+    expect(line(0, 'cost')?.value).toBe('14')
+    expect(summary('total')).toBe('$20.20')
+    expect(summary('price')).toBe('$2.886')
+  })
+
+  // The collapse puts the editor away and the re-add mounts it again.
+  it('US gallons: collapsed to one fuel, added again, then fuel 2 typed a key at a time: $20.20 at $2.886', async () => {
+    unitState.units = IMPERIAL_UNITS
+    render(<FuelRecordForm {...PROPS} />)
+    await created()
+    await addFuel()
+    type(line(0, 'fuel_type'), 'e85')
+    typeKeys(line(0, 'liters'), '5')
+    typeKeys(line(0, 'price_per_unit'), '2.799')
+    fireEvent.click(removeButton(2))
+    await waitFor(() => expect(field('cost')?.value).toBe('14'))
+    await addFuel()
+    expect(line(0, 'cost')?.value).toBe('14')
+
+    type(line(1, 'fuel_type'), 'gasoline')
+    typeKeys(line(1, 'liters'), '2')
+    typeKeys(line(1, 'price_per_unit'), '3.099')
+
+    await waitFor(() => expect(line(1, 'cost')?.value).toBe('6.2'))
+    expect(line(0, 'cost')?.value).toBe('14')
+    expect(summary('total')).toBe('$20.20')
+    expect(summary('price')).toBe('$2.886')
+  })
+
+  // An edit's editor mounts with the form, so it only ran behind once a collapse and re-add
+  // mounted it again. Fuel 1 keeps its 60.00 gross; 12 x 1.239 is 14.87, over 52 L.
+  it('metric edit: a lined record collapsed, added again, then fuel 2 typed a key at a time: $72.87 at $1.4398', async () => {
+    render(<FuelRecordForm {...PROPS} record={grossAndNet()} />)
+    await editLoaded()
+    fireEvent.click(removeButton(2))
+    await waitFor(() => expect(field('cost')?.value).toBe('58'))
+    await addFuel()
+    expect(line(0, 'cost')?.value).toBe('60')
+
+    type(line(1, 'fuel_type'), 'e85')
+    typeKeys(line(1, 'liters'), '12')
+    typeKeys(line(1, 'price_per_unit'), '1.239')
+
+    await waitFor(() => expect(line(1, 'cost')?.value).toBe('14.87'))
+    expect(line(0, 'cost')?.value).toBe('60')
+    expect(summary('total')).toBe('$72.87')
+    expect(summary('price')).toBe('$1.4398')
+  })
+})
