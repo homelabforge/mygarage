@@ -581,9 +581,14 @@ describe('the binary conversion surface', () => {
     // The final review's follow-up added `storedPriceBasis`, migration 084's
     // reading of a NULL basis. It hands back a basis name, not a number, so it
     // converts nothing.
+    //
+    // Money box decimals added `priceBoxDigits`, the places a price box pads a
+    // code-written price to. It hands back a count of digits, not a price, so
+    // there's nothing in it to post.
     expect(decimalSafeExports()).toEqual([
       'canonicalFromPriceField',
       'formatPricePerUnit',
+      'priceBoxDigits',
       'priceFieldDecimals',
       'priceOverCanonicalMax',
       'readNumber',

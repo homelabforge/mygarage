@@ -192,6 +192,19 @@ export function toInputText(n: number, digits?: number): string {
 }
 
 /**
+ * A number as the reader would type it, with at least `minDigits` decimals:
+ * 11.6 at 2 is `11.60`, 1500 at 0 is `1500`. It only pads, so 1.005 at 2
+ * stays `1.005` and the text reads back as the same number.
+ */
+export function toPaddedInputText(n: number, minDigits: number): string {
+  const text = toInputText(n)
+  if (!Number.isFinite(n) || /e/i.test(text)) return text
+  const mark = getActiveDecimalMark()
+  const [whole, fraction = ''] = text.split(mark)
+  return fraction.length >= minDigits ? text : `${whole}${mark}${fraction.padEnd(minDigits, '0')}`
+}
+
+/**
  * The same text with its first separator turned into the other mark: `1.779`
  * is `1,779`. Meant for the shape whose reading depends on the mark (one
  * separator, three digits after it), where it's the same number in the other notation.

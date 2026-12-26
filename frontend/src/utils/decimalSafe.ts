@@ -222,10 +222,11 @@ function priceToDisplay(
 }
 
 /**
- * The decimal places the price box shows a canonical price at: the 3 it reads a
- * converted price at, or the stored 4 where nothing converts, since `seedPriceField`
- * passes that one through unrounded. For a figure shown beside the box, so it reads
- * no finer than the box does.
+ * The most decimal places the price box can show a canonical price at: the 3 it
+ * reads a converted price at, or the stored 4 where nothing converts, since
+ * `seedPriceField` passes that one through unrounded. For a figure shown beside
+ * the box, so it reads no finer than the box can. The box pads a code-written
+ * price to `priceBoxDigits`, a floor, not this.
  *
  * @param units The client's resolved unit set.
  * @param basis The basis the price is quoted under.
@@ -234,6 +235,16 @@ function priceToDisplay(
 export function priceFieldDecimals(units: UnitSet, basis: PriceBasis | string | null | undefined): number {
   const factor = canonicalPerTypedUnit(units, basis)
   return factor === null || factor === 1 ? PRICE_STORED_DECIMALS : PRICE_DISPLAY_DECIMALS
+}
+
+/**
+ * The decimals a price box pads a code-written price to. A price per litre,
+ * gallon, kg, lb or kWh gets one place past the currency's smallest unit, at
+ * most 3: 1.700/L and 3.100/gal in dollars, like the box's example, 170.0/L in
+ * yen. Per tank is a plain amount, so it gets the currency's.
+ */
+export function priceBoxDigits(basis: PriceBasis | string | null | undefined, currencyDigits: number): number {
+  return basis === 'per_tank' ? currencyDigits : Math.min(PRICE_DISPLAY_DECIMALS, currencyDigits + 1)
 }
 
 /**
