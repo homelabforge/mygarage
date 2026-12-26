@@ -77,7 +77,7 @@ const LINE_AMOUNTS = [0, 1, 2].flatMap((index) =>
   (['liters', 'price_per_unit', 'cost'] as const).map((name) => `lines.${index}.${name}` as const)
 )
 
-const isLineFuel = (fuel: unknown): fuel is FuelLineIn['fuel_type'] =>
+export const isLineFuel = (fuel: unknown): fuel is FuelLineIn['fuel_type'] =>
   (FUEL_LINE_TYPES as readonly unknown[]).includes(fuel)
 
 /** A line's litres as the save sends them, read back through its origin. */

@@ -32,6 +32,7 @@ import FuelLinesEditor, {
   EMPTY_FUEL_LINE,
   EMPTY_LINE_ORIGINS,
   fuelLinesChanged,
+  isLineFuel,
   NO_NUMBER,
   NO_PICK,
   PumpedBlendHint,
@@ -1372,10 +1373,9 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   // Lines on a car that isn't flex any more stay as stored, with a way back to one fuel. Not
   // before the vehicle answers or when it fails, when isFlexFuel is only a default (F-3).
   const linesLocked = vehicleLoaded && !vehicleFailed && !isFlexFuel
-  // The lines are gasoline or E85 litres, so only those can take over. Whichever the car still
-  // lists, or both when it lists neither now.
-  const stillListed = FUEL_LINE_TYPES.filter((fuel) => fuels.includes(fuel))
-  const convertFuels = stillListed.length > 0 ? stillListed : FUEL_LINE_TYPES
+  // The fill's own fuels, in the order they were pumped, are the honest choices, whatever the car
+  // lists now. One the form can't name isn't offered.
+  const convertFuels = [...new Set((record?.lines ?? []).map((line) => line.fuel_type))].filter(isLineFuel)
 
   /** Back to one fuel: the top boxes never left the stored fill-up, so only the total and the fuel move. */
   const convertToSingleFuel = (fuel: (typeof FUEL_LINE_TYPES)[number] | null): void => {

@@ -957,7 +957,8 @@ describe('T8 1. a lined record on a car that is not flex any more', () => {
     await editLoaded()
     fireEvent.click(convertButton() as HTMLElement)
     const ask = await screen.findByRole('group', { name: 'Which fuel was it?' })
-    expect(within(ask).getAllByRole('button').map((button) => button.textContent)).toEqual(['Gasoline', 'Not sure'])
+    // F-2: the fill's own two fuels, though the car lists only gasoline now.
+    expect(within(ask).getAllByRole('button').map((button) => button.textContent)).toEqual(['Gasoline', 'E85 / Flex fuel', 'Not sure'])
 
     fireEvent.click(within(ask).getByRole('button', { name: 'Gasoline' }))
     await waitFor(() => expect(field('liters')).not.toBeNull())
@@ -983,14 +984,14 @@ describe('T8 1. a lined record on a car that is not flex any more', () => {
     expect(document.getElementById('fuel-line-1')).not.toHaveTextContent(/Gasoline|E85/)
   })
 
-  // The lines are gasoline or E85 litres, so the chooser offers those, never the car's other fuels.
-  it('on a car that still plugs in, the chooser has no electric, only the line fuel the car still lists', async () => {
+  // The lines are gasoline or E85 litres, so the chooser offers the fill's own, never the car's other fuels.
+  it("on a car that still plugs in, the chooser has no electric, only the fill's own fuels", async () => {
     vehicle = mockVehicle({ fuel_type: 'gasoline', fuel_type_secondary: 'electric', is_flex_fuel: false })
     render(<FuelRecordForm {...PROPS} record={grossAndNet()} />)
     await editLoaded()
     fireEvent.click(convertButton() as HTMLElement)
     const ask = await screen.findByRole('group', { name: 'Which fuel was it?' })
-    expect(within(ask).getAllByRole('button').map((button) => button.textContent)).toEqual(['Gasoline', 'Not sure'])
+    expect(within(ask).getAllByRole('button').map((button) => button.textContent)).toEqual(['Gasoline', 'E85 / Flex fuel', 'Not sure'])
   })
 
   it('on a car that is diesel only now, the chooser offers both line fuels, and E85 goes out as e85', async () => {
@@ -2124,5 +2125,54 @@ describe('C-H4 (Codex check 3). the automatic line total cleared outright', () =
     const body = await submitAndPost()
     expect((body.lines as Array<Record<string, unknown>>).map((l) => l.cost)).toEqual([13.59, 0])
     expect(body.rebate).toBe(13.59)
+  })
+})
+
+describe("F-2. the convert chooser offers the fill's own fuels, not the car's", () => {
+  const choices = async (): Promise<Array<string | null>> => {
+    fireEvent.click(convertButton() as HTMLElement)
+    const ask = await screen.findByRole('group', { name: 'Which fuel was it?' })
+    return within(ask).getAllByRole('button').map((button) => button.textContent)
+  }
+  const twoE85 = (): FuelRecord =>
+    record({ liters: '30.000', price_per_unit: '1.0000', cost: '30.00', fuel_type_used: 'e85' }, [
+      ['e85', '10.000', '1.0000', '10.00', 85],
+      ['e85', '20.000', '1.0000', '20.00', 70],
+    ])
+
+  it('two E85 lines on a car that is gasoline only now offer E85 and Not sure, and E85 goes out as e85', async () => {
+    vehicle = mockVehicle({ fuel_type_secondary: null, is_flex_fuel: false })
+    render(<FuelRecordForm {...PROPS} record={twoE85()} />)
+    await editLoaded()
+    expect(await choices()).toEqual(['E85 / Flex fuel', 'Not sure'])
+    fireEvent.click(screen.getByRole('button', { name: 'E85 / Flex fuel' }))
+    await waitFor(() => expect(field('liters')).not.toBeNull())
+
+    const body = await submitAndPut()
+    expect(body).toMatchObject({ lines: [], fuel_type_used: 'e85', cost: 30 })
+  })
+
+  it('E85 then gasoline offers both, in the order they were pumped', async () => {
+    vehicle = mockVehicle({ fuel_type_secondary: null, is_flex_fuel: false })
+    const stored = grossAndNet()
+    render(<FuelRecordForm {...PROPS} record={{ ...stored, lines: [...stored.lines].reverse() }} />)
+    await editLoaded()
+    expect(await choices()).toEqual(['E85 / Flex fuel', 'Gasoline', 'Not sure'])
+  })
+
+  it("a fuel the form can't name isn't offered", async () => {
+    vehicle = mockVehicle({ fuel_type_secondary: null, is_flex_fuel: false })
+    const stored = grossAndNet()
+    const lines = stored.lines.map((line, index) => (index === 0 ? { ...line, fuel_type: 'kerosene' } : line))
+    render(<FuelRecordForm {...PROPS} record={{ ...stored, lines }} />)
+    await editLoaded()
+    expect(await choices()).toEqual(['E85 / Flex fuel', 'Not sure'])
+  })
+
+  it('two E85 lines on a car that plugs in now never offer electric', async () => {
+    vehicle = mockVehicle({ fuel_type: 'gasoline', fuel_type_secondary: 'electric', is_flex_fuel: false })
+    render(<FuelRecordForm {...PROPS} record={twoE85()} />)
+    await editLoaded()
+    expect(await choices()).toEqual(['E85 / Flex fuel', 'Not sure'])
   })
 })
