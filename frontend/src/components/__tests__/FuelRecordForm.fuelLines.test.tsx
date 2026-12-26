@@ -2453,3 +2453,38 @@ describe('Round 3. a kept gross holds only while the top boxes read as it left t
     expect(line(0, 'cost')?.value).toBe('15')
   })
 })
+
+describe('Round 3. NB1, the automatic total on a promote', () => {
+  // Regression guard for the C-H5 auto branch: a NULL-basis row with no litres still opens raw, so
+  // 5 gal totals 3.99 at the top, and only the auto rule rebuilds fuel 1 from the pump.
+  it('US gallons: a NULL-basis price with no litres, 5 gal typed, totals 3.99 at the top and promotes fuel 1 at 15.10', async () => {
+    unitState.units = IMPERIAL_UNITS
+    render(<FuelRecordForm {...PROPS} record={record({ liters: null, price_per_unit: '0.7975', cost: '13.59', price_basis: null })} />)
+    await editLoaded()
+    type(field('liters'), '5')
+    await waitFor(() => expect(field('cost')?.value).toBe('3.99'))
+
+    await addFuel()
+    expect(line(0, 'price_per_unit')?.value).toBe('3.019')
+    expect(line(0, 'cost')?.value).toBe('15.1')
+  })
+
+  // Regression guard for the early-edit playback, which marks its total automatic too. Same row, the
+  // 5 gal typed before the vehicle answers.
+  it('US gallons: the same 5 gal typed before the vehicle answers promotes fuel 1 at 15.10 too', async () => {
+    unitState.units = IMPERIAL_UNITS
+    const waiting: Array<(value: unknown) => void> = []
+    vehicleAnswers(() => new Promise((resolve) => waiting.push(resolve)))
+    render(<FuelRecordForm {...PROPS} record={record({ liters: null, price_per_unit: '0.7975', cost: '13.59', price_basis: null })} />)
+    await waitFor(() => expect(field('liters')).not.toBeNull())
+    type(field('liters'), '5')
+    expect(field('cost')?.value).toBe('13.59')
+    await act(async () => {
+      for (const resolve of waiting) resolve({ data: vehicle })
+    })
+    await waitFor(() => expect(field('cost')?.value).toBe('3.99'))
+
+    await addFuel()
+    expect(line(0, 'cost')?.value).toBe('15.1')
+  })
+})
