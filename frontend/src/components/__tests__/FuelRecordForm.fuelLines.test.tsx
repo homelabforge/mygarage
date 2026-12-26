@@ -2488,3 +2488,56 @@ describe('Round 3. NB1, the automatic total on a promote', () => {
     expect(line(0, 'cost')?.value).toBe('15.1')
   })
 })
+
+describe('Round 3. R2-M1, a stored line the volume cap reads as stored', () => {
+  // 9999.998 L shows as 10000.00 in litres, over the 9999.999 cap as typed, though the server took it.
+  const nearCap = (): FuelRecord =>
+    record({ liters: '9999.999', price_per_unit: '1.0000', cost: '10000.00', fuel_type_used: 'e85' }, [
+      ['gasoline', '9999.998', '1.0000', '10000.00'],
+      ['e85', '0.001', '1.0000', '0.00'],
+    ])
+
+  it('metric, flex car: a notes-only save keeps a stored 9999.998 L line', async () => {
+    render(<FuelRecordForm {...PROPS} record={nearCap()} />)
+    await editLoaded()
+    expect(line(0, 'liters')?.value).toBe('10000')
+    type(field('notes'), 'washed it')
+
+    const body = wire(await submitAndPut())
+    expect('lines' in body).toBe(false)
+    expect(body.notes).toBe('washed it')
+  })
+
+  it('metric, a car that was flex: the same, with the lines read-only', async () => {
+    vehicle = mockVehicle({ fuel_type_secondary: null, is_flex_fuel: false })
+    render(<FuelRecordForm {...PROPS} record={nearCap()} />)
+    await editLoaded()
+    expect(await screen.findByText(LOCKED)).toBeInTheDocument()
+    type(field('notes'), 'washed it')
+
+    const body = wire(await submitAndPut())
+    expect('lines' in body).toBe(false)
+    expect(body.notes).toBe('washed it')
+  })
+
+  // Regression guard: the cap itself is fine, typed or not.
+  it('metric, flex car: 9999.999 typed over the stored line saves', async () => {
+    render(<FuelRecordForm {...PROPS} record={nearCap()} />)
+    await editLoaded()
+    type(line(0, 'liters'), '9999.999')
+
+    const body = wire(await submitAndPut())
+    expect((body.lines as Array<Record<string, unknown>>)[0].liters).toBe(9999.999)
+  })
+
+  // Regression guard: only an untouched line reads as stored, so a typed volume is capped as typed.
+  it('metric, flex car: 10000.01 typed over the stored line is still refused', async () => {
+    render(<FuelRecordForm {...PROPS} record={nearCap()} />)
+    await editLoaded()
+    type(line(0, 'liters'), '10000.01')
+    fireEvent.submit(drawerForm())
+    await waitFor(() => expect(document.getElementById('fuel-line-0-liters-error')?.textContent).not.toBe(''))
+    expect(document.getElementById('fuel-line-0-liters-error')?.textContent).toBe('Volume too large')
+    expect(mockedApiPut).not.toHaveBeenCalled()
+  })
+})

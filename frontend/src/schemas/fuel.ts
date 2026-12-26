@@ -15,6 +15,7 @@ import {
   makeNotesSchema,
   makeNumericField,
   UNIT_PRICE_MAX,
+  VOLUME_MAX,
 } from './shared'
 import { priceOverCanonicalMax } from '@/utils/decimalSafe'
 import { lineGross, rebateOverGross, sumCents } from '@/utils/fuelLineMoney'
@@ -121,8 +122,13 @@ const checkFuelLines = (
     const { fuel_type: fuel, liters, price_per_unit: price, cost } = line
     if (!filled(fuel)) issue('fuel_type', 'common:validation.fuel.lineFuelRequired')
     if (!filled(liters)) issue('liters', 'common:validation.fuel.lineVolumeRequired')
-    // A stored volume too small to show reads 0, so an untouched one is checked as stored.
-    else if ((state.keptLitres(index, liters) ?? liters) === 0) issue('liters', 'common:validation.fuel.lineVolumePositive')
+    else {
+      // An untouched volume is checked as stored, since the rounding that shows it can read a tiny
+      // one as 0 or 9999.998 L as 10000. A typed one is checked as typed.
+      const volume = state.keptLitres(index, liters) ?? liters
+      if (volume === 0) issue('liters', 'common:validation.fuel.lineVolumePositive')
+      else if (typeof volume === 'number' && volume > VOLUME_MAX) issue('liters', 'common:validation.volume.tooLarge')
+    }
     if (!filled(price) && !filled(cost)) issue('price_per_unit', 'common:validation.fuel.linePriceOrTotal')
     // A line is always per volume, so its cap is the per-litre one.
     if (typeof price === 'number' && priceOverCanonicalMax(price, UNIT_PRICE_MAX, units, 'per_volume')) {
@@ -304,7 +310,8 @@ export const makeFuelRecordSchema = (
             invalidKey: 'common:validation.fuel.tankEthanolInvalid',
             integerKey: 'common:validation.fuel.tankEthanolInvalid',
           }),
-          liters: makeOptionalVolumeSchema(t),
+          // Capped in checkFuelLines, where an untouched line can be read as stored.
+          liters: makeOptionalVolumeSchema(t, Number.POSITIVE_INFINITY),
           price_per_unit: makeOptionalPricePerUnitSchema(t),
           cost: makeOptionalCurrencySchema(t),
         })
