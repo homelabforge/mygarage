@@ -33,6 +33,9 @@ vi.mock('../../hooks/useUnitPreference', async () => {
   }
 })
 vi.mock('../../hooks/useCurrencySymbol', () => ({ useCurrencySymbol: () => '$' }))
+// Mutable so the yen test can take the digits down to 0.
+const currency = vi.hoisted(() => ({ digits: 2 }))
+vi.mock('../../hooks/useCurrencyDigits', () => ({ useCurrencyDigits: () => currency.digits }))
 
 import { UK_IMPERIAL_UNITS } from '../../__tests__/factories'
 import PropaneRecordForm from '../PropaneRecordForm'
@@ -44,6 +47,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   unitPrefMock.system = 'metric'
   unitPrefMock.units = null
+  currency.digits = 2
 })
 
 // A rejection a failed test queued but never used mustn't reach the next one.
@@ -249,13 +253,15 @@ describe('PropaneRecordForm — the gallon comes from the user, not the instance
     )
 
     fireEvent.change(document.getElementById('price_per_unit') as HTMLInputElement, { target: { value: '6' } })
-    await waitFor(() => expect((document.getElementById('cost') as HTMLInputElement).value).toBe('47.1'))
+    await waitFor(() => expect((document.getElementById('cost') as HTMLInputElement).value).toBe('47.10'))
     fireEvent.submit(propaneForm())
 
     await waitFor(() => expect(createMock).toHaveBeenCalled())
     const payload = createMock.mock.calls[0][0] as Record<string, unknown>
     expect(payload.propane_liters).toBe(35.687)   // 7.85 x 4.54609, at 3 dp
     expect(payload.price_per_unit).toBe(1.31981548979)
+    // Guard: the padded total still goes out as the number. The ratio alone would pass on a string.
+    expect(payload.cost).toBe(47.1)
     const ratio = (payload.price_per_unit as number) * (payload.propane_liters as number) / (payload.cost as number)
     expect(ratio).toBeCloseTo(1, 3)
   })
@@ -301,8 +307,8 @@ describe('PropaneRecordForm — the gallon comes from the user, not the instance
       id: 14, vin: DEFAULT_PROPS.vin, date: '2026-02-10',
       propane_liters: 45.461, price_per_unit: 6, price_basis: 'per_tank', cost: 60,
     } as never} />)
-    // Shown back exactly as typed, because per_tank converts nothing.
-    expect((document.getElementById('price_per_unit') as HTMLInputElement).value).toBe('6')
+    // Shown at the currency's cents, because per_tank converts nothing.
+    expect((document.getElementById('price_per_unit') as HTMLInputElement).value).toBe('6.00')
 
     fireEvent.submit(propaneForm())
     await waitFor(() => expect(updateMock).toHaveBeenCalled())
@@ -324,13 +330,32 @@ describe('PropaneRecordForm — the gallon comes from the user, not the instance
       propane_liters: 45.461, price_per_unit: 1.31981548979, price_basis: 'per_volume', cost: 60,
     } as never} />)
     expect((document.getElementById('propane_liters') as HTMLInputElement).value).toBe('10')
-    expect((document.getElementById('price_per_unit') as HTMLInputElement).value).toBe('6')
+    expect((document.getElementById('price_per_unit') as HTMLInputElement).value).toBe('6.000')
 
     fireEvent.submit(propaneForm())
     await waitFor(() => expect(updateMock).toHaveBeenCalled())
     const payload = updateMock.mock.calls[0][0] as Record<string, unknown>
     expect(payload.propane_liters).toBe(45.461)
     expect(payload.price_per_unit).toBe(1.31981548979)
+  })
+})
+
+describe("PropaneRecordForm: money the app writes shows the currency's decimals", () => {
+  it('yen: a stored litre price of 170 shows 170.0 and a stored total of 1700 shows 1700, and the untouched Update sends 170 and 1700', async () => {
+    // Yen has no cents, so the price pads to one place and the total to none.
+    // The total half is a guard: main shows 1700 too, but a box stuck at 2 doesn't.
+    currency.digits = 0
+    render(<PropaneRecordForm {...DEFAULT_PROPS} record={{
+      id: 15, vin: DEFAULT_PROPS.vin, date: '2026-02-10',
+      propane_liters: '10.000', price_per_unit: '170.0000', price_basis: 'per_volume', cost: '1700.00',
+    } as never} />)
+    expect((document.getElementById('price_per_unit') as HTMLInputElement).value).toBe('170.0')
+    expect((document.getElementById('cost') as HTMLInputElement).value).toBe('1700')
+
+    fireEvent.submit(propaneForm())
+    await waitFor(() => expect(updateMock).toHaveBeenCalled())
+    const payload = updateMock.mock.calls[0][0] as Record<string, unknown>
+    expect([payload.price_per_unit, payload.price_basis, payload.cost]).toEqual([170, 'per_volume', 1700])
   })
 })
 

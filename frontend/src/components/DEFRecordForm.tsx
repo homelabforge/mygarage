@@ -13,11 +13,13 @@ import { UnitFormatter } from '../utils/units'
 import {
   canonicalFromPriceField,
   LITERS_WIRE_DECIMALS,
+  priceBoxDigits,
   readNumber,
   seedPriceField,
   toLitersWirePrecision,
   type PriceFieldOrigin,
 } from '../utils/decimalSafe'
+import { useCurrencyDigits } from '../hooks/useCurrencyDigits'
 import { useUnitFormat } from '../hooks/useUnitFormat'
 import { canonicalFromUnitField, seedUnitField, type UnitFieldOrigin } from '../utils/unitFormat'
 import { useOnUserEdit } from '../hooks/useOnUserEdit'
@@ -78,6 +80,7 @@ function DEFRecordForm({
   // they chose in miles, and the mirror client resolving gallons with
   // kilometres had a stored kilometre reading converted INTO miles.
   const u = useUnitFormat()
+  const moneyDigits = useCurrencyDigits()
 
   // Zod bakes its messages in at construction, so the schema is rebuilt when
   // the language changes. Only the resolver depends on it — no fetch, no
@@ -327,10 +330,10 @@ function DEFRecordForm({
               <NumberInput id="liters" {...registerDecimal(register, 'liters')} placeholder="5.500" invalid={!!errors.liters} disabled={isSubmitting} />
             </Field>
             <Field id="price_per_unit" label={`${t('fuel.pricePer')}/${UnitFormatter.getVolumeUnit(units)}`} error={errors.price_per_unit}>
-              <CurrencyInput id="price_per_unit" {...registerDecimal(register, 'price_per_unit')} placeholder="4.500" invalid={!!errors.price_per_unit} disabled={isSubmitting} />
+              <CurrencyInput id="price_per_unit" {...registerDecimal(register, 'price_per_unit', { minFractionDigits: priceBoxDigits('per_volume', moneyDigits) })} placeholder="4.500" invalid={!!errors.price_per_unit} disabled={isSubmitting} />
             </Field>
             <Field id="cost" label={t('common:totalCost')} error={errors.cost} hint={t('common:autoCalculated')}>
-              <CurrencyInput id="cost" {...registerDecimal(register, 'cost')} placeholder="24.75" invalid={!!errors.cost} disabled={isSubmitting} />
+              <CurrencyInput id="cost" {...registerDecimal(register, 'cost', { minFractionDigits: moneyDigits })} placeholder="24.75" invalid={!!errors.cost} disabled={isSubmitting} />
             </Field>
           </div>
 
