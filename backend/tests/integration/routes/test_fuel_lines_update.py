@@ -18,26 +18,34 @@ from typing import Any
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient, Response
-from sqlalchemy import delete, select, update
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from sqlalchemy.orm import selectinload
+from sqlalchemy import delete, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.address_book import AddressBookEntry
 from app.models.fuel import FuelRecord
 from app.models.vehicle import Vehicle
 from app.schemas.fuel import FILL_UP_NEEDS_AMOUNT, FILL_UP_NEEDS_READING
 from app.services.fuel_lines import (
-    DERIVED_FIELDS,
     GATE_ERROR,
     INCOMPATIBLE_ERROR,
     conflict_error,
 )
 from tests._fuel_lines import (
+    FILL_DAY,
+    TWO_FUEL_LINES,
+    Line,
+    Sessions,
     commit_before_the_lock,
-    decimal_or_none,
+    fuel_url,
     lined_columns,
     overflow_lines,
+    post_fill,
+    row_lines,
+    row_parent,
+    stored_fill,
     two_fuel_lines,
+    wire_lines,
+    wire_parent,
 )
 
 pytestmark = [
@@ -46,10 +54,6 @@ pytestmark = [
     pytest.mark.own_vehicle(fuel_type="gasoline", fuel_type_secondary="e85"),
 ]
 
-DAY = "2026-11-01"
-
-Sessions = async_sessionmaker[AsyncSession]
-Line = tuple[str, int | None, Decimal, Decimal, Decimal]
 #: A line row as stored, id and position first, so "unchanged" means the same rows.
 LineRow = tuple[int, int, str, int | None, Decimal, Decimal, Decimal]
 Snapshot = tuple[dict[str, Any], list[LineRow]]
@@ -88,12 +92,6 @@ FIFTY_PARENT: dict[str, Any] = {
     "octane_scale": None,
     "diesel_grade": None,
 }
-#: two_fuel_lines() as stored.
-TWO_FUEL_LINES: list[Line] = [
-    ("e85", 70, Decimal("20.000"), Decimal("1.5000"), Decimal("30.00")),
-    ("gasoline", 10, Decimal("30.000"), Decimal("1.0000"), Decimal("30.00")),
-]
-_NUMBERS = {"liters", "price_per_unit", "cost"}
 
 
 def gross_and_net_lines() -> list[dict[str, Any]]:
@@ -117,19 +115,8 @@ GROSS_AND_NET: list[Line] = [
 ]
 
 
-def _url(vin: str, record_id: int | None = None) -> str:
-    base = f"/api/vehicles/{vin}/fuel"
-    return base if record_id is None else f"{base}/{record_id}"
-
-
-async def _post(client: AsyncClient, headers: dict[str, str], vin: str, **fields: Any) -> Response:
-    """A full tank at 10,500 km unless `fields` says otherwise."""
-    body = {"vin": vin, "date": DAY, "odometer_km": 10500, "is_full_tank": True, **fields}
-    return await client.post(_url(vin), headers=headers, json=body)
-
-
 async def _created(client: AsyncClient, headers: dict[str, str], vin: str, **fields: Any) -> int:
-    r = await _post(client, headers, vin, **fields)
+    r = await post_fill(client, headers, vin, **fields)
     assert r.status_code == 201, r.text
     return int(r.json()["id"])
 
@@ -142,64 +129,21 @@ async def _lined(client: AsyncClient, headers: dict[str, str], vin: str, **field
 async def _put(
     client: AsyncClient, headers: dict[str, str], vin: str, record_id: int, body: dict[str, Any]
 ) -> Response:
-    return await client.put(_url(vin, record_id), headers=headers, json=body)
+    return await client.put(fuel_url(vin, record_id), headers=headers, json=body)
 
 
 async def _seed(sessions: Sessions, vin: str, **fields: Any) -> int:
     """A fill-up written from another session, so the request's session has never held it."""
     async with sessions() as other:
-        record = FuelRecord(vin=vin, date=date(2026, 11, 1), **fields)
+        record = FuelRecord(vin=vin, date=date.fromisoformat(FILL_DAY), **fields)
         other.add(record)
         await other.commit()
         return record.id
 
 
-def _wire_lines(body: dict[str, Any]) -> list[Line]:
-    return [
-        (
-            line["fuel_type"],
-            line["ethanol_pct"],
-            Decimal(line["liters"]),
-            Decimal(line["price_per_unit"]),
-            Decimal(line["cost"]),
-        )
-        for line in body["lines"]
-    ]
-
-
-def _wire_parent(body: dict[str, Any]) -> dict[str, Any]:
-    return {
-        name: decimal_or_none(body[name]) if name in _NUMBERS else body[name]
-        for name in DERIVED_FIELDS
-    }
-
-
-async def _stored(sessions: Sessions, record_id: int) -> FuelRecord:
-    """The row and its lines as another connection reads them."""
-    async with sessions() as fresh:
-        row = await fresh.scalar(
-            select(FuelRecord)
-            .where(FuelRecord.id == record_id)
-            .options(selectinload(FuelRecord.lines))
-        )
-        assert row is not None
-        return row
-
-
-def _row_lines(row: FuelRecord) -> list[Line]:
-    return [
-        (line.fuel_type, line.ethanol_pct, line.liters, line.price_per_unit, line.cost)
-        for line in row.lines
-    ]
-
-
-def _row_parent(row: FuelRecord) -> dict[str, Any]:
-    return {name: getattr(row, name) for name in DERIVED_FIELDS}
-
-
 async def _snapshot(sessions: Sessions, record_id: int) -> Snapshot:
     """Every column of the fill-up and every line row, ids included."""
-    row = await _stored(sessions, record_id)
+    row = await stored_fill(sessions, record_id)
     columns = {c.key: getattr(row, c.key) for c in FuelRecord.__table__.columns}
     rows = [
         (
@@ -229,7 +173,7 @@ async def _echo(
     its copies are expired first, or the GET answers what the create held.
     """
     db_session.expire_all()
-    r = await client.get(_url(vin, record_id), headers=headers)
+    r = await client.get(fuel_url(vin, record_id), headers=headers)
     assert r.status_code == 200, r.text
     body: dict[str, Any] = r.json()
     db_session.expire_all()
@@ -292,7 +236,7 @@ async def test_an_edit_that_leaves_the_lines_alone_keeps_them(
     r = await _put(client, auth_headers, vin, record_id, body)
 
     assert r.status_code == 200, r.text
-    assert _wire_lines(r.json()) == FIFTY
+    assert wire_lines(r.json()) == FIFTY
     assert await _snapshot(test_sessionmaker, record_id) == ({**columns, **changed}, rows)
 
 
@@ -347,7 +291,7 @@ async def test_a_whole_body_echo_keeps_the_lines_after_a_real_round_trip(
     vin = own_vehicle.vin
     record_id = await _lined(client, auth_headers, vin)
     body = await _echo(client, auth_headers, vin, record_id, db_session)
-    assert _wire_lines(body) == FIFTY
+    assert wire_lines(body) == FIFTY
     columns, rows = await _snapshot(test_sessionmaker, record_id)
     body["notes"] = "echoed"
     if not with_lines:
@@ -376,9 +320,9 @@ async def test_an_edit_loads_the_lines_itself(
     r = await _put(client, auth_headers, vin, record_id, {"notes": "seeded"})
 
     assert r.status_code == 200, r.text
-    assert _wire_lines(r.json()) == FIFTY
-    row = await _stored(test_sessionmaker, record_id)
-    assert (row.notes, _row_lines(row)) == ("seeded", FIFTY)
+    assert wire_lines(r.json()) == FIFTY
+    row = await stored_fill(test_sessionmaker, record_id)
+    assert (row.notes, row_lines(row)) == ("seeded", FIFTY)
 
 
 # --- 2. None ---
@@ -463,12 +407,12 @@ async def test_a_single_fill_given_lines_takes_its_totals_from_them(
     )
 
     assert r.status_code == 200, r.text
-    assert _wire_lines(r.json()) == FIFTY
-    assert _wire_parent(r.json()) == FIFTY_PARENT
-    row = await _stored(test_sessionmaker, record_id)
-    assert _row_lines(row) == FIFTY
+    assert wire_lines(r.json()) == FIFTY
+    assert wire_parent(r.json()) == FIFTY_PARENT
+    row = await stored_fill(test_sessionmaker, record_id)
+    assert row_lines(row) == FIFTY
     assert [line.position for line in row.lines] == [0, 1]
-    assert _row_parent(row) == FIFTY_PARENT
+    assert row_parent(row) == FIFTY_PARENT
 
 
 async def test_replacing_the_lines_reuses_their_positions(
@@ -486,8 +430,8 @@ async def test_replacing_the_lines_reuses_their_positions(
     r = await _put(client, auth_headers, vin, record_id, {"lines": three})
 
     assert r.status_code == 200, r.text
-    row = await _stored(test_sessionmaker, record_id)
-    assert _row_lines(row) == [
+    row = await stored_fill(test_sessionmaker, record_id)
+    assert row_lines(row) == [
         ("e85", 85, Decimal("10.000"), Decimal("1.4000"), Decimal("14.00")),
         ("gasoline", 10, Decimal("20.000"), Decimal("1.0000"), Decimal("20.00")),
         ("e85", 70, Decimal("5.000"), Decimal("1.2000"), Decimal("6.00")),
@@ -503,8 +447,8 @@ async def test_replacing_the_lines_reuses_their_positions(
     r = await _put(client, auth_headers, vin, record_id, {"lines": two_fuel_lines()})
 
     assert r.status_code == 200, r.text
-    row = await _stored(test_sessionmaker, record_id)
-    assert _row_lines(row) == TWO_FUEL_LINES
+    row = await stored_fill(test_sessionmaker, record_id)
+    assert row_lines(row) == TWO_FUEL_LINES
     assert [line.position for line in row.lines] == [0, 1]
     assert (row.liters, row.cost, row.price_per_unit) == (
         Decimal("50.000"),
@@ -534,7 +478,7 @@ async def test_gallon_lines_store_their_own_sum_and_not_the_forms_volume(
 
     assert r.status_code == 200, r.text
     assert Decimal(r.json()["liters"]) == Decimal("7.570")
-    row = await _stored(test_sessionmaker, record_id)
+    row = await stored_fill(test_sessionmaker, record_id)
     assert row.liters == Decimal("7.570")
     assert [line.liters for line in row.lines] == [Decimal("3.785"), Decimal("3.785")]
 
@@ -601,9 +545,9 @@ async def test_the_stored_rebate_comes_off_when_an_edit_leaves_it_out(
 
     assert kept.status_code == promoted.status_code == 200, (kept.text, promoted.text)
     for record_id in (lined_id, single_id):
-        row = await _stored(test_sessionmaker, record_id)
+        row = await stored_fill(test_sessionmaker, record_id)
         # 72.00 at the pumps, less the 2.00 rebate.
-        assert (row.cost, row.rebate, _row_lines(row)) == (
+        assert (row.cost, row.rebate, row_lines(row)) == (
             Decimal("70.00"),
             Decimal("2.00"),
             GROSS_AND_NET,
@@ -635,7 +579,7 @@ async def test_no_lines_with_amounts_makes_a_single_fill_of_them(
 
     assert r.status_code == 200, r.text
     assert r.json()["lines"] == []
-    row = await _stored(test_sessionmaker, record_id)
+    row = await stored_fill(test_sessionmaker, record_id)
     assert row.lines == []
     assert (row.liters, row.price_per_unit, row.cost, row.fuel_type_used) == (
         Decimal("30.000"),
@@ -660,9 +604,9 @@ async def test_no_lines_alone_keeps_the_totals_and_drops_the_blend_label(
     r = await _put(client, auth_headers, vin, record_id, {"lines": lines})
 
     assert r.status_code == 200, r.text
-    row = await _stored(test_sessionmaker, record_id)
+    row = await stored_fill(test_sessionmaker, record_id)
     assert row.lines == []
-    assert _row_parent(row) == {**FIFTY_PARENT, "fuel_type_used": None}
+    assert row_parent(row) == {**FIFTY_PARENT, "fuel_type_used": None}
 
 
 async def test_a_collapse_that_clears_the_volume_is_refused_and_keeps_the_lines(
@@ -690,7 +634,7 @@ async def test_a_collapse_can_make_it_a_missed_fill_up(
     r = await _put(client, auth_headers, vin, record_id, {"lines": [], "missed_fillup": True})
 
     assert r.status_code == 200, r.text
-    row = await _stored(test_sessionmaker, record_id)
+    row = await stored_fill(test_sessionmaker, record_id)
     assert (row.lines, row.missed_fillup, row.liters) == ([], True, Decimal("50.000"))
 
 
@@ -777,7 +721,7 @@ async def test_a_full_tank_with_no_reading_is_held_to_the_rule_when_its_lines_ch
         assert r.json()["detail"] == FILL_UP_NEEDS_READING
         assert await _snapshot(test_sessionmaker, record_id) == before
     else:
-        assert (await _stored(test_sessionmaker, record_id)).notes == "receipt found"
+        assert (await stored_fill(test_sessionmaker, record_id)).notes == "receipt found"
 
 
 # --- 5. A car that stopped being flex ---
@@ -793,7 +737,7 @@ async def test_a_car_that_stopped_being_flex_keeps_its_lined_fills(
     """History stays as it was (R4): edits that keep the lines go through, new lines don't."""
     vin = own_vehicle.vin
     record_id = await _created(client, auth_headers, vin, lines=fifty_by_price())
-    assert _row_lines(await _stored(test_sessionmaker, record_id)) == FIFTY
+    assert row_lines(await stored_fill(test_sessionmaker, record_id)) == FIFTY
     own_vehicle.fuel_type = "gasoline"
     own_vehicle.fuel_type_secondary = None
     await db_session.commit()
@@ -835,7 +779,7 @@ async def test_a_car_that_stopped_being_flex_keeps_its_lined_fills(
         },
     )
     assert r.status_code == 200, r.text
-    row = await _stored(test_sessionmaker, record_id)
+    row = await stored_fill(test_sessionmaker, record_id)
     assert row.lines == []
     assert (row.liters, row.cost, row.fuel_type_used) == (
         Decimal("30.000"),
@@ -884,14 +828,14 @@ async def test_the_forms_gross_and_net_bodies_store_what_the_form_shows(
 
     record_id = await _created(client, auth_headers, vin, lines=gross_and_net_lines(), rebate=2)
 
-    row = await _stored(test_sessionmaker, record_id)
+    row = await stored_fill(test_sessionmaker, record_id)
     assert (row.liters, row.price_per_unit, row.cost, row.rebate) == (
         Decimal("50.000"),
         Decimal("1.4400"),
         Decimal("70.00"),
         Decimal("2.00"),
     )
-    assert _row_lines(row) == GROSS_AND_NET
+    assert row_lines(row) == GROSS_AND_NET
     columns, rows = await _snapshot(test_sessionmaker, record_id)
 
     r = await _put(client, auth_headers, vin, record_id, {"rebate": 5})
@@ -918,7 +862,7 @@ async def test_the_forms_gross_and_net_bodies_store_what_the_form_shows(
     )
 
     assert r.status_code == 200, r.text
-    row = await _stored(test_sessionmaker, record_id)
+    row = await stored_fill(test_sessionmaker, record_id)
     assert row.lines == []
     assert (row.liters, row.price_per_unit, row.cost, row.rebate, row.fuel_type_used) == (
         Decimal("40.000"),
@@ -943,20 +887,20 @@ async def test_a_single_fill_with_a_rebate_promoted_to_two_fuels(
         rebate="2.00",
         cost="58.00",
     )
-    assert (await _stored(test_sessionmaker, record_id)).cost == Decimal("58.00")
+    assert (await stored_fill(test_sessionmaker, record_id)).cost == Decimal("58.00")
 
     r = await _put(
         client, auth_headers, vin, record_id, {"lines": gross_and_net_lines(), "rebate": 2}
     )
 
     assert r.status_code == 200, r.text
-    row = await _stored(test_sessionmaker, record_id)
+    row = await stored_fill(test_sessionmaker, record_id)
     assert (row.liters, row.price_per_unit, row.cost) == (
         Decimal("50.000"),
         Decimal("1.4400"),
         Decimal("70.00"),
     )
-    assert _row_lines(row) == GROSS_AND_NET
+    assert row_lines(row) == GROSS_AND_NET
 
 
 @pytest.mark.own_vehicle(fuel_type="gasoline", fuel_type_secondary=None)
@@ -998,7 +942,7 @@ async def test_converting_a_lined_fill_on_a_gasoline_only_car_keeps_the_net_tota
     )
 
     assert r.status_code == 200, r.text
-    row = await _stored(test_sessionmaker, record_id)
+    row = await stored_fill(test_sessionmaker, record_id)
     assert row.lines == []
     assert (row.liters, row.price_per_unit, row.cost, row.rebate, row.fuel_type_used) == (
         Decimal("50.000"),

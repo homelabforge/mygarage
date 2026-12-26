@@ -1,7 +1,8 @@
 """Fuel line test data and helpers the fuel lines tests share (#344).
 
 Plain dicts with the numbers as strings, so a test can post them as JSON, put
-them in a JSON import row or spread them over CSV groups as they are.
+them in a JSON import row or spread them over CSV groups as they are. The API
+helpers post a fill-up and read one back, as a response or from a fresh session.
 """
 
 from __future__ import annotations
@@ -10,12 +11,24 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
+from httpx import AsyncClient, Response
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import selectinload
 from sqlalchemy.sql.expression import Executable
 
+from app.models.fuel import FuelRecord
 from app.schemas.fuel import FuelLineIn
 from app.services import fuel_service
-from app.services.fuel_lines import build_lines, derive_parent, settle_lines
+from app.services.fuel_lines import DERIVED_FIELDS, build_lines, derive_parent, settle_lines
+
+Sessions = async_sessionmaker[AsyncSession]
+#: One line as stored: (fuel, ethanol %, litres, price, total).
+Line = tuple[str, int | None, Decimal, Decimal, Decimal]
+
+#: The day post_fill files a fill-up on.
+FILL_DAY = "2026-11-01"
+_NUMBERS = {"liters", "price_per_unit", "cost"}
 
 
 def decimal_or_none(value: object) -> Decimal | None:
@@ -47,6 +60,13 @@ def two_fuel_lines() -> list[dict[str, Any]]:
         {"fuel_type": "e85", "ethanol_pct": 70, "liters": "20.000", "cost": "30.00"},
         {"fuel_type": "gasoline", "ethanol_pct": 10, "liters": "30.000", "cost": "30.00"},
     ]
+
+
+#: two_fuel_lines() as stored.
+TWO_FUEL_LINES: list[Line] = [
+    ("e85", 70, Decimal("20.000"), Decimal("1.5000"), Decimal("30.00")),
+    ("gasoline", 10, Decimal("30.000"), Decimal("1.0000"), Decimal("30.00")),
+]
 
 
 def lined_columns(lines: list[dict[str, Any]], rebate: Decimal | None = None) -> dict[str, Any]:
@@ -84,3 +104,64 @@ def commit_before_the_lock(
         await real(db, vin)
 
     monkeypatch.setattr(fuel_service, "lock_vehicle_for_write", committed_then_locked)
+
+
+def fuel_url(vin: str, record_id: int | None = None) -> str:
+    """The fuel API path for a vehicle, or for one of its fill-ups."""
+    base = f"/api/vehicles/{vin}/fuel"
+    return base if record_id is None else f"{base}/{record_id}"
+
+
+async def post_fill(
+    client: AsyncClient, headers: dict[str, str], vin: str, **fields: Any
+) -> Response:
+    """POST a fill-up: a full tank at 10,500 km on FILL_DAY unless `fields` says otherwise."""
+    body = {"vin": vin, "date": FILL_DAY, "odometer_km": 10500, "is_full_tank": True, **fields}
+    return await client.post(fuel_url(vin), headers=headers, json=body)
+
+
+def wire_lines(body: dict[str, Any]) -> list[Line]:
+    """A response's lines as stored values, so they compare with a row's."""
+    return [
+        (
+            line["fuel_type"],
+            line["ethanol_pct"],
+            Decimal(line["liters"]),
+            Decimal(line["price_per_unit"]),
+            Decimal(line["cost"]),
+        )
+        for line in body["lines"]
+    ]
+
+
+def row_lines(row: FuelRecord) -> list[Line]:
+    """A row's lines in pump order. The row needs its lines loaded (see stored_fill)."""
+    return [
+        (line.fuel_type, line.ethanol_pct, line.liters, line.price_per_unit, line.cost)
+        for line in row.lines
+    ]
+
+
+def wire_parent(body: dict[str, Any]) -> dict[str, Any]:
+    """A response's nine fields the lines decide, the numbers as Decimal."""
+    return {
+        name: decimal_or_none(body[name]) if name in _NUMBERS else body[name]
+        for name in DERIVED_FIELDS
+    }
+
+
+def row_parent(row: FuelRecord) -> dict[str, Any]:
+    """A row's nine fields the lines decide."""
+    return {name: getattr(row, name) for name in DERIVED_FIELDS}
+
+
+async def stored_fill(sessions: Sessions, record_id: int) -> FuelRecord:
+    """The row and its lines as another connection reads them."""
+    async with sessions() as fresh:
+        row = await fresh.scalar(
+            select(FuelRecord)
+            .where(FuelRecord.id == record_id)
+            .options(selectinload(FuelRecord.lines))
+        )
+        assert row is not None
+        return row
