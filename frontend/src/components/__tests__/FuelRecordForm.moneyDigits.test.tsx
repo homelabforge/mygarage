@@ -215,7 +215,7 @@ describe('money the app writes shows the currency\'s decimals', () => {
     expect([body.cost, body.price_per_unit]).toEqual([11.6, 1.45])
   })
 
-  it('4. comma set before the form opens: the total shows 11,60 and the stored litre price 1,450, and the Update sends 11.6', async () => {
+  it('4. comma set before the form opens: the total shows 11,60 and the stored litre price 1,450, and the Update sends 11.6 and 1.45', async () => {
     act(() => {
       setActiveDecimalSeparator('comma')
     })
@@ -223,7 +223,9 @@ describe('money the app writes shows the currency\'s decimals', () => {
     await editLoaded()
     expect(field('cost')?.value).toBe('11,60')
     expect(field('price_per_unit')?.value).toBe('1,450')
-    expect((await submitAndPut()).cost).toBe(11.6)
+    // 1,450 is the shape a wrong mark reads as 1450, so the price gets checked too.
+    const body = await submitAndPut()
+    expect([body.cost, body.price_per_unit]).toEqual([11.6, 1.45])
   })
 
   it('5. the mark switched to comma with the form open: 11.60 becomes 11,60, and the Update sends 11.6', async () => {
@@ -309,6 +311,16 @@ describe('the price box reads its digits when the app writes it', () => {
     await waitFor(() => expect(field('price_per_unit')?.value).toBe('2.800'))
     expect(field('price_basis')?.value).toBe('per_volume')
     expect(field('cost')?.value).toBe('14.00')
+  })
+
+  // The seed reads the stored basis too. A per tank price is money for the whole tank, so it pads like a total.
+  it('12. edit: a stored per tank price shows 45.50, not 45.500, and the untouched Update sends 45.5 per tank', async () => {
+    render(<FuelRecordForm {...PROPS} record={record({ price_basis: 'per_tank', price_per_unit: '45.5000', cost: '45.50' })} />)
+    await editLoaded()
+    expect(field('price_basis')?.value).toBe('per_tank')
+    expect(field('price_per_unit')?.value).toBe('45.50')
+    const body = await submitAndPut()
+    expect([body.price_per_unit, body.price_basis]).toEqual([45.5, 'per_tank'])
   })
 })
 

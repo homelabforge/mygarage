@@ -2364,9 +2364,9 @@ describe('Round 3. a kept gross holds only while the top boxes read as it left t
     await waitFor(() => expect(field('cost')?.value).toBe('28.00'))
   })
 
-  // Regression guard: with no total on the receipt, the top total still reads 15, and a promote
+  // Regression guard: with no total on the receipt, the top total still reads 15.00, and a promote
   // takes what the top total says, as for any total the form didn't work out.
-  it('NB2: a receipt with no total after a collapse, then a promote straight away, takes the 15 the top total still shows', async () => {
+  it('NB2: a receipt with no total after a collapse, then a promote straight away, takes the 15.00 the top total still shows', async () => {
     receipts.enabled = true
     await createdAndCollapsed()
     await useReceiptWithNoTotal()
