@@ -23,7 +23,7 @@ validated against `FuelTypeEnum`.
 from datetime import date as date_type
 from datetime import datetime
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import (
     AfterValidator,
@@ -115,27 +115,49 @@ def _reject_bool(v: object) -> object:
     return v
 
 
-def _validate_tank_ethanol_pct(v: object) -> int | None:
-    """The tank's ethanol share after the fill, a whole number from 0 to 100.
+# What each ethanol guard says. Tables, not an f-string off a label: the body
+# validator sweep can't read a filled-in message, but it reads every entry here.
+_NOT_A_WHOLE_PERCENT = {
+    "tank": "The tank ethanol % has to be a whole number",
+    "pump": "The pump ethanol % has to be a whole number",
+}
+_PERCENT_OUT_OF_RANGE = {
+    "tank": "The tank ethanol % has to be between 0 and 100",
+    "pump": "The pump ethanol % has to be between 0 and 100",
+}
 
-    Module-level like ``_validate_octane``, and a full guard on its own: the
-    CSV/JSON importers hand it whatever they parsed, so it refuses true, false
-    and fractions itself. A whole float like 42.0 reads as 42, the way the API takes it.
+
+def _whole_percent(v: object, which: Literal["tank", "pump"]) -> int | None:
+    """An ethanol share, a whole number from 0 to 100, refused in `which` field's words.
+
+    A full guard on its own: the CSV/JSON importers hand it whatever they
+    parsed, so it refuses true, false and fractions itself. A whole float like
+    42.0 reads as 42, the way the API takes it.
     """
     if v is None:
         return None
     _reject_bool(v)
     # % 1 is non-zero for a fraction and nan for inf or nan, so both stop here.
     if not isinstance(v, int | float) or v % 1 != 0:
-        raise ValueError("The tank ethanol % has to be a whole number")
+        raise ValueError(_NOT_A_WHOLE_PERCENT[which])
     # Can't fail past that check; the try keeps int()'s own words out of a 422.
     try:
         whole = int(v)
     except ValueError, OverflowError:
-        raise ValueError("The tank ethanol % has to be a whole number") from None
+        raise ValueError(_NOT_A_WHOLE_PERCENT[which]) from None
     if not (0 <= whole <= 100):
-        raise ValueError("The tank ethanol % has to be between 0 and 100")
+        raise ValueError(_PERCENT_OUT_OF_RANGE[which])
     return whole
+
+
+def _validate_tank_ethanol_pct(v: object) -> int | None:
+    """The tank's ethanol share after the fill (module-level like ``_validate_octane``)."""
+    return _whole_percent(v, "tank")
+
+
+def _validate_pump_ethanol_pct(v: object) -> int | None:
+    """A fuel line's pump blend (#344). A full guard like the tank's, so an importer can use it."""
+    return _whole_percent(v, "pump")
 
 
 def _validate_octane_scale(v: str | None) -> str | None:
@@ -284,6 +306,55 @@ def check_reading_and_amount(
     has_amount = liters is not None or kwh is not None or has_propane_amount
     if not has_amount:
         raise ValueError(FILL_UP_NEEDS_AMOUNT)
+
+
+class FuelLineIn(BaseModel):
+    """One fuel pumped at a fill-up, metric like the top fields (#344).
+
+    The fill-up's own volume, price and total are worked out from its lines
+    (services/fuel_lines), so a line only needs its price or its total.
+    """
+
+    fuel_type: Literal["gasoline", "e85"] = Field(description="The fuel this pump gave")
+    ethanol_pct: int | None = Field(
+        default=None,
+        description="The pump's ethanol share, 0 to 100, as its label reads (E10 is 10); null when unknown",
+    )
+    liters: Decimal = Field(
+        gt=0, le=9999.999, decimal_places=3, description="Litres from this pump"
+    )
+    price_per_unit: OptionalUnitPrice = Field(
+        default=None,
+        description="Price per litre at this pump; worked out from the total when left out",
+    )
+    cost: OptionalMoney = Field(
+        default=None,
+        description="This pump's total before any rebate; worked out from the price when left out",
+    )
+
+    @field_validator("ethanol_pct", mode="before")
+    @classmethod
+    def _no_bool_pump_ethanol(cls, v: object) -> object:
+        return _reject_bool(v)
+
+    @field_validator("ethanol_pct")
+    @classmethod
+    def _check_pump_ethanol(cls, v: int | None) -> int | None:
+        return _validate_pump_ethanol_pct(v)
+
+
+class FuelLineOut(BaseModel):
+    """One stored fuel line. No bounds or rules, so whatever a row holds still reads."""
+
+    fuel_type: str = Field(description="The fuel this pump gave: gasoline or e85")
+    ethanol_pct: int | None = Field(
+        description="The pump's ethanol share, 0 to 100; null when unknown"
+    )
+    liters: Decimal = Field(description="Litres from this pump")
+    price_per_unit: Decimal = Field(description="Price per litre at this pump")
+    cost: Decimal = Field(description="This pump's total before any rebate")
+
+    model_config = {"from_attributes": True}
 
 
 class FuelRecordBase(BaseModel):
