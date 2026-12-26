@@ -63,6 +63,7 @@ import {
   LITERS_WIRE_DECIMALS,
   readNumber,
   seedPriceField,
+  storedPriceBasis,
   toLitersWirePrecision,
   type PriceFieldOrigin,
 } from '../utils/decimalSafe'
@@ -582,10 +583,9 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     propane_liters: seedUnitField(readNumber(record?.propane_liters), u.volume),
   }))
 
-  // A price with no basis on a petrol or propane fill is per litre, since storage is metric, same as
-  // migration 084 reads it. Seeded raw, gallons showed it as a gallon price and the save divided it again.
-  const liquidFill = readNumber(record?.liters) !== undefined || readNumber(record?.propane_liters) !== undefined
-  const seededBasis = record?.price_basis ?? (liquidFill ? 'per_volume' : null)
+  // A price with no basis opens on migration 084's reading: per litre beside litres or propane, per kWh
+  // beside kWh alone. Seeded raw, it opened per volume, and a gallon save divided it by the gallon.
+  const seededBasis = storedPriceBasis(record ?? {})
   /**
    * The price field's canonical origin, and the basis its number was read as.
    *
@@ -1181,15 +1181,15 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     const perKwh = basis === 'per_kwh'
     const own = perKwh ? kwhBox : volumeBox
     if (own) return own
-    // A row saved on the wrong basis is priced on the other amount it holds, but only while that
-    // basis is still on screen (a stored null opens as per volume). After a switch it's the new one's box.
+    // A row saved on the wrong basis is priced on the other amount it holds, but only while the
+    // basis it opened on is still on screen. After a switch it's the new one's box.
     const other = perKwh ? volumeBox : kwhBox
-    if (other && (basis ?? 'per_volume') === (record.price_basis ?? 'per_volume')) return other
+    if (other && (basis ?? 'per_volume') === (seededBasis ?? 'per_volume')) return other
     if (perKwh) return seen(showKwh) ? 'kwh' : undefined
     // Per volume's own box is the one a create prices: the litres when they hold an amount, else the propane.
     if (seen(showGallons) && shownAmount(true, values.liters) !== undefined) return 'liters'
     return seen(showPropane) ? 'propane_liters' : undefined
-  }, [record, vehicleFailed, showGallons, showPropane, showKwh])
+  }, [record, seededBasis, vehicleFailed, showGallons, showPropane, showKwh])
 
   // The auto total for these values, or undefined when there's none to work out.
   const totalFor = useCallback((values: FuelRecordFormData): number | undefined => {

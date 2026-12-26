@@ -143,6 +143,24 @@ export function toLitersWirePrecision(liters: number | null | undefined): number
 export type PriceBasis = 'per_volume' | 'per_weight' | 'per_kwh' | 'per_tank'
 
 /**
+ * The basis a stored fuel price is read under. A NULL one goes the way migration 084 reads it:
+ * litres or propane mean per volume, kWh alone means per kWh. Storage is metric, so that's per litre or per kWh.
+ *
+ * @param row The stored record's basis and amounts.
+ * @returns The stored basis, else 084's, else null when there's no amount to go on.
+ */
+export function storedPriceBasis(row: {
+  price_basis?: string | null
+  liters?: number | string | null
+  propane_liters?: number | string | null
+  kwh?: number | string | null
+}): PriceBasis | string | null {
+  if (row.price_basis != null) return row.price_basis
+  if (readNumber(row.liters) !== undefined || readNumber(row.propane_liters) !== undefined) return 'per_volume'
+  return readNumber(row.kwh) !== undefined ? 'per_kwh' : null
+}
+
+/**
  * How many canonical units one of the client's typed units contains, for the
  * denominator a price basis names.
  *

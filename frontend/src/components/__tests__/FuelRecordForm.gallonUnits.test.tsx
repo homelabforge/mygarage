@@ -1803,12 +1803,12 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     expect((await submit()).cost).toBe(3)
   })
 
-  it('a row stored with no basis opens per volume and still prices the kWh it holds', async () => {
-    // The select opens on per volume, and the row has no litres, so the kWh is priced, as at 57522907.
+  it('a row stored with no basis opens per kWh and prices the kWh it holds', async () => {
+    // A kWh-only row with no basis opens per kWh now, as 084 reads it, not per volume.
     unitPrefMock.units = METRIC_UNITS
     const submit = await editRow(phev, { kwh: 10, price_per_unit: 2, price_basis: null, cost: 99 }, 'kwh')
     fireEvent.change(field('price_per_unit'), { target: { value: '3' } })
-    expect(await submit()).toMatchObject({ price_basis: 'per_volume', cost: 30 })
+    expect(await submit()).toMatchObject({ price_basis: 'per_kwh', cost: 30 })
   })
 
   it('a propane price edited before the vehicle loads re-totals once it does', async () => {
@@ -1989,5 +1989,58 @@ describe('FuelRecordForm: the price basis follows the boxes the vehicle shows, a
     unitPrefMock.units = IMPERIAL_UNITS
     await editRow(phev, { kwh: 10, price_per_unit: 0.35, price_basis: null, cost: 3.5 }, 'kwh')
     expect(field('price_per_unit').value).toBe('0.35')
+  })
+
+  // A NULL-basis charge with no litres is priced per kWh, as migration 084 reads it. It opened
+  // per volume, so a gallon account's save divided 0.35 by the gallon, even with nothing touched.
+  const kwhNullBasis = { kwh: 10, price_per_unit: 0.35, price_basis: null, cost: 3.5 }
+  const KWH_UNITS = [
+    ['US gallons', IMPERIAL_UNITS],
+    ['UK gallons', UK_IMPERIAL_UNITS],
+  ] as const
+
+  it.each([
+    ['US gallons', 'plug-in hybrid', IMPERIAL_UNITS, phev],
+    ['UK gallons', 'plug-in hybrid', UK_IMPERIAL_UNITS, phev],
+    ['US gallons', 'EV', IMPERIAL_UNITS, ev],
+    ['UK gallons', 'EV', UK_IMPERIAL_UNITS, ev],
+  ] as const)('%s, %s: a NULL-basis kWh-only row saved untouched goes out per kWh as stored', async (_set, _kind, units, v) => {
+    unitPrefMock.units = units
+    const submit = await editRow(v, kwhNullBasis, 'kwh')
+    expect(await submit()).toMatchObject({ kwh: 10, price_per_unit: 0.35, price_basis: 'per_kwh', cost: 3.5 })
+  })
+
+  it.each(KWH_UNITS)('%s: a NULL-basis kWh-only notes-only save keeps 0.35 per kWh', async (_set, units) => {
+    unitPrefMock.units = units
+    const submit = await editRow(phev, kwhNullBasis, 'kwh')
+    fireEvent.change(field('notes'), { target: { value: 'free charger was busy' } })
+    expect(await submit()).toMatchObject({ kwh: 10, price_per_unit: 0.35, price_basis: 'per_kwh', cost: 3.5 })
+  })
+
+  it.each(KWH_UNITS)('%s: a NULL-basis kWh-only row with its kWh edited re-totals per kWh', async (_set, units) => {
+    unitPrefMock.units = units
+    const submit = await editRow(phev, kwhNullBasis, 'kwh')
+    const basis = field('price_basis').value
+    fireEvent.change(field('kwh'), { target: { value: '20' } })
+    await waitFor(() => expect(field('cost').value).toBe('7'))
+    expect(await submit()).toMatchObject({ kwh: 20, price_per_unit: 0.35, price_basis: 'per_kwh', cost: 7 })
+    expect(basis).toBe('per_kwh')
+  })
+
+  // Switched off the basis it opened on, the row prices the new basis's box, same as one stored per kWh.
+  it.each([null, 'per_kwh'])('a kWh-only row stored with basis %s, switched to per volume, has no litres to price', async (stored) => {
+    unitPrefMock.units = METRIC_UNITS
+    const submit = await editRow(phev, { ...kwhNullBasis, price_basis: stored }, 'kwh')
+    fireEvent.change(field('price_basis'), { target: { value: 'per_volume' } })
+    fireEvent.change(field('price_per_unit'), { target: { value: '1' } })
+    expect(await submit()).toMatchObject({ kwh: 10, price_basis: 'per_volume', cost: 3.5 })
+  })
+
+  // Regression guard: litres beside kWh with no basis stay per volume, 084's second arm, as before.
+  it('a NULL-basis row with litres and kWh still opens and saves per volume', async () => {
+    unitPrefMock.units = IMPERIAL_UNITS
+    const submit = await editRow(phev, { liters: 17.034, kwh: 10, price_per_unit: 0.7975, price_basis: null, cost: 13.59 }, 'kwh')
+    expect([field('price_basis').value, field('price_per_unit').value]).toEqual(['per_volume', '3.019'])
+    expect(await submit()).toMatchObject({ liters: 17.034, kwh: 10, price_per_unit: 0.7975, price_basis: 'per_volume', cost: 13.59 })
   })
 })

@@ -34,6 +34,7 @@ import {
   priceFieldDecimals,
   priceOverCanonicalMax,
   seedPriceField,
+  storedPriceBasis,
   toLitersWirePrecision,
   type PriceBasis,
   type PriceFieldOrigin,
@@ -376,5 +377,20 @@ describe('priceOverCanonicalMax — the cap, in the units the API checks', () =>
       expect(priceOverCanonicalMax(MAX, MAX, US, basis)).toBe(false)
       expect(priceOverCanonicalMax(MAX + 0.001, MAX, US, basis)).toBe(true)
     }
+  })
+})
+
+describe('storedPriceBasis reads a NULL basis the way migration 084 does', () => {
+  it.each([
+    ['a stored basis wins over the amounts', { price_basis: 'per_tank', liters: '17.034', kwh: '10' }, 'per_tank'],
+    ['litres mean per volume', { price_basis: null, liters: '17.034' }, 'per_volume'],
+    ['propane means per volume', { price_basis: null, propane_liters: 20 }, 'per_volume'],
+    ['kWh alone means per kWh', { price_basis: null, kwh: '10.000' }, 'per_kwh'],
+    ['a 0 kWh alone is still a charge', { price_basis: null, kwh: 0 }, 'per_kwh'],
+    ['litres beside kWh stay per volume', { price_basis: null, liters: 30, kwh: 10 }, 'per_volume'],
+    ['no amount leaves it null', { price_basis: null, liters: null, propane_liters: null, kwh: null }, null],
+    ['a missing basis reads like a null one', { kwh: 5 }, 'per_kwh'],
+  ] as const)('%s', (_case, row, basis) => {
+    expect(storedPriceBasis(row)).toBe(basis)
   })
 })
