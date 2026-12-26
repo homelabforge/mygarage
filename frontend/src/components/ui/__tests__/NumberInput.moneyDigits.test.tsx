@@ -29,7 +29,7 @@ afterEach(() => {
 interface Values { cost?: number | typeof INVALID_NUMBER; plain?: number | typeof INVALID_NUMBER }
 
 /** A money box and a plain box, seeded alike, plus the code writes a form makes. */
-function MoneyForm({ seed, digits }: { seed?: number; digits: number | (() => number | undefined) }): React.JSX.Element {
+function MoneyForm({ seed, digits }: { seed?: number; digits?: number | (() => number | undefined) }): React.JSX.Element {
   const { register, handleSubmit, setValue, reset } = useForm<Values>({ defaultValues: { cost: seed, plain: seed } })
   const [shown, setShown] = useState(true)
   const [renders, setRenders] = useState(0)
@@ -125,6 +125,18 @@ describe('registerDecimal minFractionDigits', () => {
     digits = 3
     await click('Total text')
     expect(box('Cost')).toHaveValue('6.200')
+  })
+
+  // Same box, new render with no option: the ref callback has to drop the old count, or 14 still shows 14.00.
+  it('the option dropped on a re-render of the same box: a total of 14 then shows 14', async () => {
+    const { rerender } = render(<MoneyForm digits={2} />)
+    const cost = box('Cost')
+    await click('Total')
+    expect(cost).toHaveValue('14.00')
+    rerender(<MoneyForm digits={undefined} />)
+    expect(box('Cost')).toBe(cost)
+    await click('Total')
+    expect(cost).toHaveValue('14')
   })
 
   // Hiding the boxes and showing them again hands them back to RHF, which writes the
