@@ -5,6 +5,7 @@ leaves alone. The database side (raw stored values, comparisons, the economy
 window, imports) is in `tests/integration/routes/test_numeric_binds_scaled.py`.
 """
 
+from collections.abc import Callable
 from decimal import Decimal
 from typing import Any
 
@@ -12,8 +13,12 @@ import pytest
 from sqlalchemy import Numeric
 from sqlalchemy.dialects import postgresql, sqlite
 
-from app.models._types import ScaledNumeric
+from app.models._types import ScaledNumeric, scaled_type
 from app.models.fuel import FuelRecord
+from app.routes.import_data._matching import _column_step
+from app.routes.import_data._service import _as_stored
+from app.services.fuel_lines import _scaled
+from app.services.receipt_parse_service import _column_type
 
 ODOMETER = ScaledNumeric(10, 2)
 
@@ -102,3 +107,37 @@ def test_the_cache_key_carries_precision_and_scale():
 def test_the_ddl_is_the_plain_numeric():
     assert str(ODOMETER.compile(dialect=postgresql.dialect())) == "NUMERIC(10, 2)"
     assert str(ODOMETER.compile(dialect=sqlite.dialect())) == "NUMERIC(10, 2)"
+
+
+def test_scaled_type_hands_back_a_columns_scaled_numeric():
+    column_type = FuelRecord.__table__.c["liters"].type
+    assert scaled_type(column_type, of="FuelRecord.liters") is column_type
+    assert scaled_type(column_type) is column_type
+
+
+def test_scaled_type_names_a_column_of_another_type_or_gives_none():
+    """With a name it's a TypeError saying so; without one, None for the caller to branch on."""
+    date_type = FuelRecord.__table__.c["date"].type
+    with pytest.raises(TypeError) as caught:
+        scaled_type(date_type, of="FuelRecord.date")
+    assert str(caught.value) == "FuelRecord.date is not a ScaledNumeric column"
+    assert scaled_type(date_type) is None
+
+
+@pytest.mark.parametrize(
+    "check",
+    [
+        lambda: _scaled(FuelRecord.date),
+        lambda: _column_type("date"),
+        lambda: _column_step(FuelRecord.date),
+        lambda: _as_stored(FuelRecord.date, None),
+    ],
+    ids=["fuel_lines", "receipt_parse", "import_matching", "import_service"],
+)
+def test_each_caller_that_needs_one_refuses_another_type_in_its_own_words(
+    check: Callable[[], object],
+):
+    """Regression guard: the four that must have a ScaledNumeric kept their error through the move."""
+    with pytest.raises(TypeError) as caught:
+        check()
+    assert str(caught.value) == "FuelRecord.date is not a ScaledNumeric column"

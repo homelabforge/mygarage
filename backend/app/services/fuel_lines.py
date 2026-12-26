@@ -20,7 +20,7 @@ from typing import Any, Literal
 from sqlalchemy.orm import InstrumentedAttribute
 
 from app.constants.fuel import is_flex_vehicle
-from app.models._types import ScaledNumeric
+from app.models._types import ScaledNumeric, scaled_type
 from app.models.fuel import FuelRecord, FuelRecordLine
 from app.schemas._money import MONEY_MAX, UNIT_PRICE_MAX
 from app.schemas.fuel import FuelLineIn
@@ -120,10 +120,7 @@ class LineUpdate:
 
 def _scaled(column: InstrumentedAttribute[Any]) -> ScaledNumeric:
     """The column's ScaledNumeric, so a value here rounds the way its bind will."""
-    column_type = column.type
-    if not isinstance(column_type, ScaledNumeric):
-        raise TypeError(f"{column} is not a ScaledNumeric column")
-    return column_type
+    return scaled_type(column.type, of=str(column))
 
 
 _LINE_LITERS = _scaled(FuelRecordLine.liters)

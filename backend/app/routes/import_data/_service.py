@@ -17,7 +17,7 @@ from app.models import (
     ServiceLineItem,
     ServiceVisit,
 )
-from app.models._types import ScaledNumeric
+from app.models._types import scaled_type
 from app.models.supply import SupplyUsage
 from app.models.vendor import Vendor
 from app.routes.import_data._common import (
@@ -608,10 +608,7 @@ def _stored_usage_counts(item: ServiceLineItem) -> UsageCounts:
 
 def _as_stored(column: InstrumentedAttribute[Any], value: Decimal | None) -> Decimal | None:
     """`value` as `column` will store it: its own ScaledNumeric rounding."""
-    column_type = column.type
-    if not isinstance(column_type, ScaledNumeric):
-        raise TypeError(f"{column} is not a ScaledNumeric column")
-    return column_type.rounded(value)
+    return scaled_type(column.type, of=str(column)).rounded(value)
 
 
 def _visit_total(

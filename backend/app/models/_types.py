@@ -1,11 +1,11 @@
 """Column types shared by the models."""
 
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
-from typing import Any
+from typing import Any, overload
 
 from sqlalchemy import Numeric
 from sqlalchemy.engine import Dialect
-from sqlalchemy.types import TypeDecorator
+from sqlalchemy.types import TypeDecorator, TypeEngine
 
 
 class ScaledNumeric(TypeDecorator[Decimal]):
@@ -50,3 +50,20 @@ class ScaledNumeric(TypeDecorator[Decimal]):
             # Too many digits to round. Let the database refuse it with its own
             # overflow (a 422) instead of a StatementError (a 500) from here.
             return value
+
+
+@overload
+def scaled_type(column_type: TypeEngine[Any], *, of: str) -> ScaledNumeric: ...
+@overload
+def scaled_type(column_type: TypeEngine[Any], *, of: None = None) -> ScaledNumeric | None: ...
+def scaled_type(column_type: TypeEngine[Any], *, of: str | None = None) -> ScaledNumeric | None:
+    """The ScaledNumeric a column is typed with, for code that rounds or steps like it.
+
+    With `of`, the column's name, any other type is a TypeError naming it. Without
+    it, any other type gives None, for a caller that handles both kinds.
+    """
+    if isinstance(column_type, ScaledNumeric):
+        return column_type
+    if of is None:
+        return None
+    raise TypeError(f"{of} is not a ScaledNumeric column")
