@@ -12,7 +12,7 @@ import type { Vehicle } from '../types/vehicle'
 import type { UnitSet } from '../types/units'
 import type { AddressBookEntry } from '../types/addressBook'
 import type { CountryProfile } from '../types/countryProfile'
-import { FUEL_LINE_TYPES, isOctaneScale, makeFuelRecordSchema, OBC_TRIP_SECONDS, type FuelLineState, type FuelRecordFormData } from '../schemas/fuel'
+import { FUEL_LINE_TYPES, isOctaneScale, makeFuelRecordSchema, OBC_TRIP_SECONDS, type FuelLineState, type FuelRecordFormData, type KeptVolume } from '../schemas/fuel'
 import {
   FUEL_TYPE_VALUES,
   PAYMENT_METHOD_VALUES,
@@ -161,6 +161,12 @@ function topBoxes(values: FuelRecordFormData): TopBoxes {
 /** Whether all four top boxes read the same. */
 function sameTopBoxes(a: TopBoxes, b: TopBoxes): boolean {
   return a.liters === b.liters && a.price === b.price && a.basis === b.basis && a.cost === b.cost
+}
+
+/** The stored canonical value while its box still reads what it was seeded with. */
+function storedWhileUnchanged(value: unknown, origin: UnitFieldOrigin | undefined): number | undefined {
+  if (origin?.canonical == null || (typeof value !== 'number' && typeof value !== 'string')) return undefined
+  return unitFieldUnchanged(value, origin) ? origin.canonical : undefined
 }
 
 /** An amount counts only in a box the vehicle shows, and only above 0. */
@@ -455,8 +461,9 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   // The temperature formatter lets the outside temp's range read in the user's unit.
   // The lines' state comes from further down the form, so the schema reads it when it runs.
   const lineStateRef = useRef<FuelLineState>({ editable: true, keptLitres: () => undefined })
+  const keptVolumeRef = useRef<KeptVolume>(() => undefined)
   const schema = useMemo(
-    () => makeFuelRecordSchema(t, units, u.temperature, u.distance, () => lineStateRef.current),
+    () => makeFuelRecordSchema(t, units, u.temperature, u.distance, () => lineStateRef.current, () => keptVolumeRef.current),
     [t, units, u.temperature, u.distance],
   )
 
@@ -732,13 +739,13 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   useEffect(() => {
     lineStateRef.current = {
       editable: isFlexFuel,
-      keptLitres: (index, liters) => {
-        const origin = lineOrigins[index]?.liters
-        if (origin?.canonical == null || (typeof liters !== 'number' && typeof liters !== 'string')) return undefined
-        return unitFieldUnchanged(liters, origin) ? origin.canonical : undefined
-      },
+      keptLitres: (index, liters) => storedWhileUnchanged(liters, lineOrigins[index]?.liters),
     }
   }, [isFlexFuel, lineOrigins])
+  // The top volume reads as stored while it holds its seed too, so 9999.998 L shown as 10000 still saves.
+  useEffect(() => {
+    keptVolumeRef.current = (liters) => storedWhileUnchanged(liters, unitOrigins.liters)
+  }, [unitOrigins.liters])
 
   // Fill-up time is entered as a time-of-day; the date comes from the record's
   // own `date` field (issue #109 follow-up). Seed the display string from the

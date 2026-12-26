@@ -94,6 +94,19 @@ export interface FuelLineState {
 
 const EDITABLE_LINES: FuelLineState = { editable: true, keptLitres: () => undefined }
 
+/** The top volume box's stored litres while it still reads what it was seeded with. */
+export type KeptVolume = (liters: unknown) => number | undefined
+
+const NO_KEPT_VOLUME: KeptVolume = () => undefined
+
+/** The top volume's cap, read as stored while the box is untouched, as a line's is. */
+const checkVolumeCap = (t: TFunction, ctx: z.RefinementCtx, liters: unknown, kept: KeptVolume): void => {
+  const volume = kept(liters) ?? liters
+  if (typeof volume === 'number' && volume > VOLUME_MAX) {
+    ctx.addIssue({ code: 'custom', path: ['liters'], message: t('common:validation.volume.tooLarge') })
+  }
+}
+
 /** Something typed in the box. A value that failed its own check still counts, so it keeps that message. */
 const filled = (value: unknown): boolean => value !== undefined && value !== null && value !== ''
 
@@ -150,13 +163,15 @@ export const makeFuelRecordSchema = (
   temperature: QuantityFormat,
   distance: QuantityFormat,
   lineState: () => FuelLineState = () => EDITABLE_LINES,
+  keptVolume: () => KeptVolume = () => NO_KEPT_VOLUME,
 ) =>
   z.object({
     date: makeDateSchema(t),
     filled_at: z.string().optional(),
     odometer_km: makeOptionalOdometerSchema(t, distance),
     engine_hours: makeOptionalEngineHoursSchema(t),
-    liters: makeOptionalVolumeSchema(t),
+    // Capped in checkVolumeCap, where an untouched box can be read as stored.
+    liters: makeOptionalVolumeSchema(t, Number.POSITIVE_INFINITY),
     propane_liters: makeOptionalVolumeSchema(t),
     kwh: makeOptionalKwhSchema(t),
     // Same 0–100% pattern as def_fill_level (NumberInput / registerDecimal).
@@ -318,6 +333,7 @@ export const makeFuelRecordSchema = (
       )
       .optional(),
   })
+  .superRefine((data, ctx) => checkVolumeCap(t, ctx, data.liters, keptVolume()))
   .superRefine((data, ctx) => checkUnitPriceCap(t, ctx, data.price_per_unit, units, data.price_basis))
   .superRefine((data, ctx) => checkFuelLines(t, ctx, data.lines, data.rebate, units, lineState()))
 

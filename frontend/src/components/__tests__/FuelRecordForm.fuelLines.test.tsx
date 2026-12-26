@@ -2541,3 +2541,50 @@ describe('Round 3. R2-M1, a stored line the volume cap reads as stored', () => {
     expect(mockedApiPut).not.toHaveBeenCalled()
   })
 })
+
+describe('Round 3 (a). the top volume box reads a stored volume as stored', () => {
+  // A stored 9999.998 L shows as 10000 in litres, over the 9999.999 cap as typed.
+  it('metric: a notes-only save keeps a stored 9999.998 L single fill', async () => {
+    render(<FuelRecordForm {...PROPS} record={record({ liters: '9999.998', price_per_unit: '1.0000', cost: '9999.99' })} />)
+    await editLoaded()
+    expect(field('liters')?.value).toBe('10000')
+    type(field('notes'), 'washed it')
+
+    const body = wire(await submitAndPut())
+    expect(body).toMatchObject({ liters: 9999.998, notes: 'washed it' })
+  })
+
+  it('metric: a near-cap line collapsed back to one fuel saves at its stored 9999.998 L', async () => {
+    render(<FuelRecordForm {...PROPS} record={record({ liters: '9999.999', price_per_unit: '1.0000', cost: '10000.00', fuel_type_used: 'e85' }, [
+      ['gasoline', '9999.998', '1.0000', '10000.00'],
+      ['e85', '0.001', '1.0000', '0.00'],
+    ])} />)
+    await editLoaded()
+    fireEvent.click(removeButton(2))
+    await waitFor(() => expect(field('liters')?.value).toBe('10000'))
+
+    const body = wire(await submitAndPut())
+    expect(body).toMatchObject({ lines: [], liters: 9999.998, cost: 10000 })
+  })
+
+  // Regression guard: the cap itself is fine on the top box, as it was.
+  it('metric: 9999.999 typed over a stored single fill saves', async () => {
+    render(<FuelRecordForm {...PROPS} record={record({ liters: '9999.998', price_per_unit: '1.0000', cost: '9999.99' })} />)
+    await editLoaded()
+    type(field('liters'), '9999.999')
+
+    const body = wire(await submitAndPut())
+    expect(body.liters).toBe(9999.999)
+  })
+
+  // Regression guard: only an untouched box reads as stored, so a typed volume is capped as typed.
+  it('metric: 10000.01 typed over a stored single fill is still refused', async () => {
+    render(<FuelRecordForm {...PROPS} record={record({ liters: '9999.998', price_per_unit: '1.0000', cost: '9999.99' })} />)
+    await editLoaded()
+    type(field('liters'), '10000.01')
+    fireEvent.submit(drawerForm())
+    await waitFor(() => expect(document.getElementById('liters-error')?.textContent ?? '').not.toBe(''))
+    expect(document.getElementById('liters-error')?.textContent).toBe('Volume too large')
+    expect(mockedApiPut).not.toHaveBeenCalled()
+  })
+})
