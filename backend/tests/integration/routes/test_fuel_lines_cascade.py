@@ -154,6 +154,7 @@ async def test_reading_lines_without_a_loader_raises(
 async def test_a_loaded_fill_reads_its_lines_in_pump_order(
     own_vehicle: Vehicle, db_session: AsyncSession
 ) -> None:
+    # Can only go red on PG: SQLite hands the rows back in unique index order anyway.
     record_id = await _lined_fill(db_session, own_vehicle.vin)
     record = (
         await db_session.execute(

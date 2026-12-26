@@ -7,6 +7,7 @@ PostgreSQL via `engine_for_migration`.
 
 import importlib
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import pytest
@@ -41,7 +42,7 @@ _LINE_INSERT = (
 )
 
 
-def _load():
+def _load() -> ModuleType:
     return load_migration(_NAME)
 
 
