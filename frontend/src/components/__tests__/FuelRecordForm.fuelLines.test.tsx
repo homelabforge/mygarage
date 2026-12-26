@@ -1,0 +1,1006 @@
+/**
+ * Fuel lines on the fill-up form (#344, Task 7): the lines editor, the payload on
+ * create and edit, promoting a single fuel to lines and collapsing it back, and the
+ * hidden-box rule in lines mode.
+ *
+ * Reads the shipped English, so the copy a reader sees is what's asserted.
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { screen, waitFor, fireEvent } from '@testing-library/react'
+import { render } from '../../__tests__/test-utils'
+import { IMPERIAL_UNITS, METRIC_UNITS, UK_IMPERIAL_UNITS } from '../../__tests__/factories'
+import type { UnitSet } from '../../types/units'
+import type { Vehicle } from '../../types/vehicle'
+import type { FuelRecord } from '../../types/fuel'
+import FuelRecordForm from '../FuelRecordForm'
+
+vi.mock('react-i18next', async () => (await import('@/__tests__/i18nEn')).reactI18nextEn({ strict: true }))
+
+const VIN = 'TEST12345678901234'
+
+const mockedApiGet = vi.fn()
+const mockedApiPost = vi.fn()
+const mockedApiPut = vi.fn()
+
+vi.mock('../../services/api', () => ({
+  default: {
+    get: (...args: unknown[]) => mockedApiGet(...args),
+    post: (...args: unknown[]) => mockedApiPost(...args),
+    put: (...args: unknown[]) => mockedApiPut(...args),
+  },
+}))
+
+// Metric unless a case pins a set; system follows the volume, as the real hook does.
+const unitState = vi.hoisted(() => ({ units: null as null | UnitSet }))
+vi.mock('../../hooks/useUnitPreference', async () => {
+  const { METRIC_UNITS: METRIC } = await import('@/__tests__/factories')
+  const { binarySystemFor } = await import('@/types/units')
+  const preference = () => {
+    const units = unitState.units ?? METRIC
+    return { system: binarySystemFor(units.volume), showBoth: false, units, gallonStandard: units.secondary_gallon }
+  }
+  return { useUnitPreference: preference, useAccountUnitPreference: preference }
+})
+
+vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }))
+vi.mock('../../hooks/useTimeFormat', () => ({ useTimeFormat: () => ({ timeFormat: '24h' }) }))
+
+// What the form asks LiveLink for, without the network: the case reads `enabled` off the last call.
+const suggestionHook = vi.hoisted(() => vi.fn((_args: { enabled: boolean }) => ({ suggestion: null, dismiss: () => {} })))
+vi.mock('../../hooks/useTankEthanolSuggestion', () => ({ useTankEthanolSuggestion: suggestionHook }))
+
+// No country profile unless a case asks for France's, whose pump prices give the station hint.
+const station = vi.hoisted(() => ({ prices: false }))
+vi.mock('../../hooks/queries/useCountryProfile', () => ({
+  useCountryProfile: () => ({
+    data: station.prices
+      ? {
+          country: 'FR',
+          fuel: { octane_scale: 'RON', diesel_dyed_distinction: false, grades: [] },
+          data_sources: { recalls: [], fuel_prices: 'prix-carburants' },
+        }
+      : undefined,
+    isLoading: false,
+  }),
+}))
+vi.mock('../../hooks/queries/useFuelPrices', () => ({
+  useFuelPrices: () => ({
+    data: station.prices
+      ? {
+          provider: 'prix-carburants',
+          country: 'FR',
+          currency: 'EUR',
+          stations: [{ external_id: '1', name: 'Station', prices: [{ grade: 'E10', octane: null, price: '1.80', currency: 'EUR', updated_at: null }] }],
+          warnings: [],
+        }
+      : undefined,
+    isLoading: false,
+  }),
+}))
+
+/** The nine parent fields the server works out from the lines (fuel_lines.DERIVED_FIELDS). */
+const DERIVED = [
+  'liters',
+  'price_per_unit',
+  'cost',
+  'price_basis',
+  'fuel_type_used',
+  'fuel_grade',
+  'octane',
+  'octane_scale',
+  'diesel_grade',
+]
+const BLOCKED = 'To add another fuel, clear any charge, propane or missed fill-up details and price it per volume.'
+const US_GALLON_L = 3.785411784
+const UK_GALLON_L = 4.54609
+
+let vehicle: Vehicle
+
+function mockVehicle(overrides: Record<string, unknown> = {}): Vehicle {
+  return {
+    vin: VIN,
+    nickname: 'Flexy',
+    vehicle_type: 'Car',
+    year: 2014,
+    make: 'Ford',
+    model: 'F-150',
+    created_at: '2024-01-15T00:00:00Z',
+    archived_visible: true,
+    fuel_type: 'gasoline',
+    fuel_type_secondary: 'e85',
+    is_flex_fuel: true,
+    ...overrides,
+  } as unknown as Vehicle
+}
+
+type StoredLine = [fuel: 'gasoline' | 'e85', liters: string, price: string, cost: string, ethanol?: number]
+
+/** A stored fill-up as the API answers it; single fuel unless `lines` says otherwise. */
+function record(overrides: Record<string, unknown> = {}, lines: StoredLine[] = []): FuelRecord {
+  return {
+    id: 5,
+    vin: VIN,
+    date: '2026-03-01',
+    filled_at: '2026-03-01T10:00:00',
+    odometer_km: '80467',
+    liters: '40.000',
+    price_per_unit: '1.5000',
+    price_basis: 'per_volume',
+    cost: '60.00',
+    rebate: null,
+    fuel_type_used: 'gasoline',
+    is_full_tank: true,
+    missed_fillup: false,
+    is_hauling: false,
+    tank_ethanol_pct: null,
+    notes: '',
+    attachment_count: 0,
+    lines: lines.map(([fuel_type, liters, price_per_unit, cost, ethanol_pct]) => ({
+      fuel_type,
+      ethanol_pct: ethanol_pct ?? null,
+      liters,
+      price_per_unit,
+      cost,
+    })),
+    ...overrides,
+  } as unknown as FuelRecord
+}
+
+/** What Task 4 test 8 stores for the gross and net POST: 50.000 L, gross 72.00, rebate 2.00. */
+const grossAndNet = (): FuelRecord =>
+  record(
+    { liters: '50.000', price_per_unit: '1.4400', cost: '70.00', rebate: '2.00', fuel_type_used: 'e85' },
+    [
+      ['gasoline', '40.000', '1.5000', '60.00'],
+      ['e85', '10.000', '1.2000', '12.00'],
+    ],
+  )
+
+const PROPS = { vin: VIN, onClose: vi.fn(), onSuccess: vi.fn() }
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  localStorage.clear()
+  unitState.units = null
+  station.prices = false
+  vehicle = mockVehicle()
+  mockedApiPost.mockResolvedValue({ data: {} })
+  mockedApiPut.mockResolvedValue({ data: {} })
+  mockedApiGet.mockImplementation((url: string) => {
+    // The create-mode last fill-up list and the towed trailers.
+    if (url.includes('/fuel') || url.includes('/towed')) return Promise.resolve({ data: { records: [] } })
+    return Promise.resolve({ data: vehicle })
+  })
+})
+
+const field = (id: string): HTMLInputElement | null => document.getElementById(id) as HTMLInputElement | null
+const line = (index: number, name: string): HTMLInputElement | null =>
+  document.getElementById(`fuel-line-${index}-${name}`) as HTMLInputElement | null
+const type = (input: HTMLElement | null, value: string): void => {
+  expect(input).not.toBeNull()
+  fireEvent.change(input as HTMLElement, { target: { value } })
+}
+const addButton = (): HTMLButtonElement | null =>
+  screen.queryByRole('button', { name: 'Add another fuel' }) as HTMLButtonElement | null
+const removeButton = (n: number): HTMLElement => screen.getByRole('button', { name: `Remove fuel ${n}` })
+const summary = (name: 'volume' | 'total' | 'price'): string | null | undefined =>
+  document.getElementById(`fuel-lines-${name}`)?.textContent
+const drawerForm = (): HTMLFormElement => screen.getByRole('dialog').querySelector('form') as HTMLFormElement
+const submitButton = (): HTMLButtonElement =>
+  document.querySelector('button[form="fuel-record-form"]') as HTMLButtonElement
+const tankBox = (): HTMLInputElement | null => field('tank_ethanol_pct')
+
+const putBody = (): Record<string, unknown> => mockedApiPut.mock.calls.at(-1)?.[1] as Record<string, unknown>
+const postBody = (): Record<string, unknown> => mockedApiPost.mock.calls.at(-1)?.[1] as Record<string, unknown>
+const lastSuggestionAsk = (): { enabled: boolean } | undefined => suggestionHook.mock.calls.at(-1)?.[0]
+
+/** A new fill-up on a flex car offers the button once the vehicle has loaded. */
+async function created(): Promise<void> {
+  await waitFor(() => expect(addButton()).not.toBeNull())
+}
+
+/** An edit's Update waits for the vehicle, so this is "the vehicle has loaded". */
+async function editLoaded(): Promise<void> {
+  await waitFor(() => expect(submitButton()).toBeEnabled())
+}
+
+async function addFuel(): Promise<void> {
+  await waitFor(() => expect(addButton()).toBeEnabled())
+  const lines = document.querySelectorAll('[id^="fuel-line-"][id$="-liters"]').length
+  fireEvent.click(addButton() as HTMLButtonElement)
+  await waitFor(() => expect(line(Math.max(lines, 1), 'liters')).not.toBeNull())
+}
+
+function fillLine(index: number, fuel: 'gasoline' | 'e85', liters: string, price: string): void {
+  type(line(index, 'fuel_type'), fuel)
+  type(line(index, 'liters'), liters)
+  type(line(index, 'price_per_unit'), price)
+}
+
+async function submitAndPut(): Promise<Record<string, unknown>> {
+  const before = mockedApiPut.mock.calls.length
+  fireEvent.submit(drawerForm())
+  await waitFor(() => expect(mockedApiPut.mock.calls.length).toBe(before + 1))
+  return putBody()
+}
+
+async function submitAndPost(): Promise<Record<string, unknown>> {
+  fireEvent.submit(drawerForm())
+  await waitFor(() => expect(mockedApiPost).toHaveBeenCalledTimes(1))
+  return postBody()
+}
+
+describe('1. who gets "Add another fuel"', () => {
+  it.each([
+    ['a gasoline and E85 car', {}],
+    ['an E85-only car', { fuel_type: 'e85', fuel_type_secondary: null }],
+  ])('%s that the server calls flex gets it', async (_case, fuels) => {
+    vehicle = mockVehicle(fuels)
+    render(<FuelRecordForm {...PROPS} />)
+    await created()
+    expect(addButton()).toBeEnabled()
+    expect(screen.queryByText(BLOCKED)).not.toBeInTheDocument()
+  })
+
+  it('a car the server says is not flex never gets it', async () => {
+    vehicle = mockVehicle({ fuel_type_secondary: null, is_flex_fuel: false })
+    render(<FuelRecordForm {...PROPS} />)
+    // The octane box shows once the vehicle has loaded, so the gate has had its say by then.
+    await waitFor(() => expect(field('octane')).not.toBeNull())
+    expect(addButton()).toBeNull()
+  })
+
+  it('a missed fill-up blocks it, and says why', async () => {
+    render(<FuelRecordForm {...PROPS} />)
+    await created()
+    fireEvent.click(field('missed_fillup') as HTMLInputElement)
+    await waitFor(() => expect(addButton()).toBeDisabled())
+    expect(screen.getByText(BLOCKED)).toBeInTheDocument()
+    fireEvent.click(field('missed_fillup') as HTMLInputElement)
+    await waitFor(() => expect(addButton()).toBeEnabled())
+    expect(screen.queryByText(BLOCKED)).not.toBeInTheDocument()
+  })
+
+  it('a kWh figure on a flex car that plugs in blocks it until it is cleared', async () => {
+    vehicle = mockVehicle({ fuel_type: 'e85', fuel_type_secondary: 'electric' })
+    render(<FuelRecordForm {...PROPS} />)
+    await created()
+    // Litres first, so the basis stays per volume and only the kWh can block.
+    type(field('liters'), '20')
+    type(field('kwh'), '30')
+    await waitFor(() => expect(addButton()).toBeDisabled())
+    expect(screen.getByText(BLOCKED)).toBeInTheDocument()
+    type(field('kwh'), '')
+    await waitFor(() => expect(addButton()).toBeEnabled())
+  })
+
+  it('a charge level with no kWh on an electric and E85 car blocks it until it is cleared', async () => {
+    vehicle = mockVehicle({ fuel_type: 'e85', fuel_type_secondary: 'electric' })
+    render(<FuelRecordForm {...PROPS} />)
+    await created()
+    expect(field('kwh')?.value).toBe('')
+    type(field('charge_level'), 'L2')
+    await waitFor(() => expect(addButton()).toBeDisabled())
+    expect(screen.getByText(BLOCKED)).toBeInTheDocument()
+    type(field('charge_level'), '')
+    await waitFor(() => expect(addButton()).toBeEnabled())
+  })
+
+  it('propane in the box blocks it until it is cleared', async () => {
+    vehicle = mockVehicle({ fuel_type: 'propane_lpg', fuel_type_secondary: 'e85' })
+    render(<FuelRecordForm {...PROPS} />)
+    await created()
+    type(field('propane_liters'), '12')
+    await waitFor(() => expect(addButton()).toBeDisabled())
+    expect(screen.getByText(BLOCKED)).toBeInTheDocument()
+    type(field('propane_liters'), '')
+    await waitFor(() => expect(addButton()).toBeEnabled())
+  })
+
+  it('a price per tank blocks it until the basis is per volume', async () => {
+    render(<FuelRecordForm {...PROPS} />)
+    await created()
+    type(field('price_basis'), 'per_tank')
+    await waitFor(() => expect(addButton()).toBeDisabled())
+    expect(screen.getByText(BLOCKED)).toBeInTheDocument()
+    type(field('price_basis'), 'per_volume')
+    await waitFor(() => expect(addButton()).toBeEnabled())
+  })
+})
+
+describe('2. adding a fuel', () => {
+  it('the typed fill becomes fuel 1 and fuel 2 starts empty, with a read-only summary in place of the top boxes', async () => {
+    render(<FuelRecordForm {...PROPS} />)
+    await created()
+    type(field('liters'), '7')
+    type(field('price_per_unit'), '3.019')
+    type(field('fuel_type_used'), 'e85')
+    // Today's total, 7 x 3.019.
+    await waitFor(() => expect(field('cost')?.value).toBe('21.13'))
+
+    await addFuel()
+    expect(line(0, 'fuel_type')?.value).toBe('e85')
+    expect(line(0, 'liters')?.value).toBe('7')
+    expect(line(0, 'price_per_unit')?.value).toBe('3.019')
+    expect(line(0, 'cost')?.value).toBe('21.13')
+    expect(line(1, 'fuel_type')?.value).toBe('')
+    expect(line(1, 'liters')?.value).toBe('')
+    expect(line(1, 'price_per_unit')?.value).toBe('')
+    expect(line(1, 'cost')?.value).toBe('')
+    expect(screen.getByText('Fuel 1')).toBeInTheDocument()
+    expect(screen.getByText('Fuel 2')).toBeInTheDocument()
+
+    expect(field('liters')).toBeNull()
+    expect(field('price_per_unit')).toBeNull()
+    expect(field('cost')).toBeNull()
+    expect(summary('volume')).toBe('7.00 L')
+    expect(summary('total')).toBe('$21.13')
+    expect(summary('price')).toBe('$3.0186')
+    expect(screen.getByText('Adds up the fuels below, less the rebate')).toBeInTheDocument()
+
+    // A third fits, a fourth doesn't.
+    await addFuel()
+    expect(line(2, 'liters')).not.toBeNull()
+    expect(addButton()).toBeNull()
+  })
+
+  it.each([
+    ['a gasoline and E85 car', {}, ['fuel_type_used', 'octane', 'octane_scale', 'price_basis', 'missed_fillup']],
+    [
+      'an E85 car that plugs in',
+      { fuel_type: 'e85', fuel_type_secondary: 'electric' },
+      ['kwh', 'soc_start_pct', 'soc_end_pct', 'battery_soh_pct', 'charge_level', 'charge_location', 'missed_fillup', 'missed_charge'],
+    ],
+    ['a propane and E85 car', { fuel_type: 'propane_lpg', fuel_type_secondary: 'e85' }, ['propane_liters']],
+    ['a diesel and E85 car', { fuel_type: 'diesel', fuel_type_secondary: 'e85' }, ['diesel_grade']],
+  ])('on %s the single-fuel boxes go in lines mode', async (_case, fuels, ids) => {
+    vehicle = mockVehicle(fuels)
+    render(<FuelRecordForm {...PROPS} />)
+    await created()
+    for (const id of ids) expect(field(id), id).not.toBeNull()
+    await addFuel()
+    for (const id of ids) expect(field(id), id).toBeNull()
+  })
+
+  it("the station's price hint goes in lines mode, since it writes the top price", async () => {
+    station.prices = true
+    render(<FuelRecordForm {...PROPS} record={record({ station_address_book_id: 5, station_name: 'Station' })} />)
+    await editLoaded()
+    expect(await screen.findByRole('button', { name: 'Use this price' })).toBeInTheDocument()
+    expect(field('fuel_grade')).not.toBeNull()
+
+    await addFuel()
+    expect(screen.queryByRole('button', { name: 'Use this price' })).not.toBeInTheDocument()
+    expect(field('fuel_grade')).toBeNull()
+  })
+})
+
+describe('3. line totals', () => {
+  it('a line totals itself through pumpTotal, keeps a typed total, and the summary follows', async () => {
+    render(<FuelRecordForm {...PROPS} />)
+    await created()
+    await addFuel()
+
+    // 1 x 1.005 is 1.00 in float toFixed; the pump says 1.01.
+    type(line(0, 'liters'), '1')
+    type(line(0, 'price_per_unit'), '1.005')
+    await waitFor(() => expect(line(0, 'cost')?.value).toBe('1.01'))
+
+    type(line(1, 'liters'), '10')
+    type(line(1, 'price_per_unit'), '1.2')
+    await waitFor(() => expect(line(1, 'cost')?.value).toBe('12'))
+    expect(summary('total')).toBe('$13.01')
+
+    // A typed total stays when the price moves after it.
+    type(line(0, 'cost'), '2')
+    type(line(0, 'price_per_unit'), '1.5')
+    expect(line(0, 'cost')?.value).toBe('2')
+    await waitFor(() => expect(summary('total')).toBe('$14.00'))
+    expect(summary('volume')).toBe('11.00 L')
+  })
+})
+
+describe('4 to 6. the create payload', () => {
+  it('4. two lines post the lines and the rebate, and none of the derived fields', async () => {
+    render(<FuelRecordForm {...PROPS} />)
+    await created()
+    type(field('odometer_km'), '1000')
+    await addFuel()
+    fillLine(0, 'gasoline', '30', '1')
+    fillLine(1, 'e85', '20', '1.25')
+    type(line(1, 'ethanol_pct'), '70')
+    type(field('rebate'), '2')
+
+    const body = await submitAndPost()
+    expect(body.lines).toEqual([
+      { fuel_type: 'gasoline', ethanol_pct: null, liters: 30, price_per_unit: 1, cost: 30 },
+      { fuel_type: 'e85', ethanol_pct: 70, liters: 20, price_per_unit: 1.25, cost: 25 },
+    ])
+    expect(body.rebate).toBe(2)
+    for (const key of DERIVED) expect(Object.keys(body), key).not.toContain(key)
+  })
+
+  it('5. US gallons go out as litres and per-litre prices, each line totalled as the pump reads', async () => {
+    unitState.units = IMPERIAL_UNITS
+    render(<FuelRecordForm {...PROPS} />)
+    await created()
+    type(field('odometer_km'), '1000')
+    await addFuel()
+    fillLine(0, 'gasoline', '7.0', '3.019')
+    fillLine(1, 'e85', '4.5', '3.019')
+    await waitFor(() => expect(line(1, 'cost')?.value).toBe('13.59'))
+
+    const body = await submitAndPost()
+    const lines = body.lines as Array<Record<string, number>>
+    expect(lines.map((l) => l.liters)).toEqual([26.498, 17.034])
+    for (const l of lines) expect(l.price_per_unit).toBeCloseTo(3.019 / US_GALLON_L, 6)
+    expect(lines[0].cost).toBe(21.13)
+    expect(lines[1].cost).toBe(13.59)
+  })
+
+  // Regression guard: passes before Task 7's code; it pins that a single fuel posts as today.
+  it('6. a single fuel on a flex car posts its litres as today and no lines key', async () => {
+    render(<FuelRecordForm {...PROPS} />)
+    // The octane box shows once the vehicle has loaded; the button would need Task 7.
+    await waitFor(() => expect(field('octane')).not.toBeNull())
+    type(field('odometer_km'), '1000')
+    type(field('liters'), '40')
+    type(field('price_per_unit'), '1.5')
+
+    const body = await submitAndPost()
+    expect(body).toMatchObject({ liters: 40, price_per_unit: 1.5, cost: 60, price_basis: 'per_volume', fuel_type_used: 'gasoline' })
+    expect(Object.keys(body)).not.toContain('lines')
+  })
+})
+
+describe('7 and 8. the edit payload', () => {
+  it('7. a notes-only edit of a lined fill sends the single-fuel keys less the derived nine, never as null, and no lines', async () => {
+    const single = render(<FuelRecordForm {...PROPS} record={record()} />)
+    await editLoaded()
+    type(field('notes'), 'washed it')
+    const singleKeys = Object.keys(await submitAndPut())
+    single.unmount()
+
+    render(<FuelRecordForm {...PROPS} record={grossAndNet()} />)
+    await editLoaded()
+    type(field('notes'), 'washed it')
+    const body = await submitAndPut()
+
+    expect(Object.keys(body).sort()).toEqual(singleKeys.filter((key) => !DERIVED.includes(key)).sort())
+    expect(Object.keys(body)).not.toContain('lines')
+    // F4-1: on Keep an explicit null on a derived field is a 422, so none goes out at all.
+    const wire = JSON.parse(JSON.stringify(body)) as Record<string, unknown>
+    for (const key of DERIVED) expect(key in wire, key).toBe(false)
+    expect(wire.notes).toBe('washed it')
+  })
+
+  it('8. editing one line sends both lines, the untouched one at its stored litres, and re-totals the edited one', async () => {
+    unitState.units = IMPERIAL_UNITS
+    const stored = record({ liters: '37.034', price_per_unit: '1.0420', cost: '38.59', fuel_type_used: 'e85' }, [
+      ['e85', '20.000', '1.2500', '25.00'],
+      ['gasoline', '17.034', '0.7975', '13.59'],
+    ])
+    render(<FuelRecordForm {...PROPS} record={stored} />)
+    await editLoaded()
+    // 17.034 L is 4.50 gal at 3.019 a gallon.
+    expect(line(1, 'liters')?.value).toBe('4.5')
+    expect(line(1, 'price_per_unit')?.value).toBe('3.019')
+    expect(line(1, 'cost')?.value).toBe('13.59')
+
+    type(line(1, 'liters'), '6.0')
+    await waitFor(() => expect(line(1, 'cost')?.value).toBe('18.11'))
+    let body = await submitAndPut()
+    expect(body.lines).toEqual([
+      { fuel_type: 'e85', ethanol_pct: null, liters: 20, price_per_unit: 1.25, cost: 25 },
+      { fuel_type: 'gasoline', ethanol_pct: null, liters: 22.712, price_per_unit: 0.7975, cost: 18.11 },
+    ])
+    for (const key of DERIVED) expect(Object.keys(body), key).not.toContain(key)
+
+    // A total typed this session stays through the next volume edit.
+    type(line(1, 'cost'), '20.00')
+    type(line(1, 'liters'), '6.5')
+    body = await submitAndPut()
+    expect((body.lines as Array<Record<string, unknown>>)[1]).toMatchObject({ cost: 20 })
+  })
+
+  // Check first (Task 7 step 1): a line removed and typed back the same is the stored line,
+  // so it reads as kept, the way RHF's dirty check reads a value back at its default.
+  it('8. a line removed and typed back the same is read the way RHF reads it', async () => {
+    const stored = record({ liters: '25.000', price_per_unit: '1.0800', cost: '27.00' }, [
+      ['gasoline', '10.000', '1.0000', '10.00'],
+      ['e85', '10.000', '1.2000', '12.00'],
+      ['gasoline', '5.000', '1.0000', '5.00'],
+    ])
+    render(<FuelRecordForm {...PROPS} record={stored} />)
+    await editLoaded()
+    fireEvent.click(removeButton(3))
+    await waitFor(() => expect(line(2, 'liters')).toBeNull())
+    await addFuel()
+    fillLine(2, 'gasoline', '5', '1')
+    await waitFor(() => expect(line(2, 'cost')?.value).toBe('5'))
+
+    // Same values, same count: nothing goes out and the server keeps the lines it has.
+    let body = await submitAndPut()
+    expect(Object.keys(body)).not.toContain('lines')
+
+    // Typed back different, it's a change.
+    type(line(2, 'liters'), '6')
+    body = await submitAndPut()
+    expect((body.lines as Array<Record<string, unknown>>)[2]).toEqual({
+      fuel_type: 'gasoline',
+      ethanol_pct: null,
+      liters: 6,
+      price_per_unit: 1,
+      cost: 6,
+    })
+  })
+
+  it('8. a stored line edited and typed back keeps the total it shows, not the stored one', async () => {
+    // The stored total took a car wash along, so it isn't the pump total of the litres.
+    const stored = record({ liters: '20.000', price_per_unit: '1.1250', cost: '22.50' }, [
+      ['gasoline', '10.000', '1.0000', '10.50'],
+      ['e85', '10.000', '1.2000', '12.00'],
+    ])
+    render(<FuelRecordForm {...PROPS} record={stored} />)
+    await editLoaded()
+    // 10.5 L totals to the stored 10.50, so when the litres go back nothing else reads as changed.
+    type(line(0, 'liters'), '10.5')
+    await waitFor(() => expect(line(0, 'cost')?.value).toBe('10.5'))
+    type(line(0, 'liters'), '10')
+    await waitFor(() => expect(line(0, 'cost')?.value).toBe('10'))
+
+    // The litres read clean again, but the total on screen is new, so the lines go out with it.
+    const body = await submitAndPut()
+    expect((body.lines as Array<Record<string, unknown>>)[0]).toEqual({
+      fuel_type: 'gasoline',
+      ethanol_pct: null,
+      liters: 10,
+      price_per_unit: 1,
+      cost: 10,
+    })
+  })
+
+  it('8. the last of three lines removed sends the two left', async () => {
+    const stored = record({ liters: '25.000', price_per_unit: '1.0800', cost: '27.00' }, [
+      ['gasoline', '10.000', '1.0000', '10.00'],
+      ['e85', '10.000', '1.2000', '12.00'],
+      ['gasoline', '5.000', '1.0000', '5.00'],
+    ])
+    render(<FuelRecordForm {...PROPS} record={stored} />)
+    await editLoaded()
+    fireEvent.click(removeButton(3))
+    await waitFor(() => expect(line(2, 'liters')).toBeNull())
+
+    const body = await submitAndPut()
+    expect(body.lines).toEqual([
+      { fuel_type: 'gasoline', ethanol_pct: null, liters: 10, price_per_unit: 1, cost: 10 },
+      { fuel_type: 'e85', ethanol_pct: null, liters: 10, price_per_unit: 1.2, cost: 12 },
+    ])
+  })
+
+  it('8. a line removed from three, with the same count never seeded, sends the two left', async () => {
+    const stored = record({ liters: '25.000', price_per_unit: '1.0800', cost: '27.00' }, [
+      ['gasoline', '10.000', '1.0000', '10.00'],
+      ['e85', '10.000', '1.2000', '12.00'],
+      ['gasoline', '5.000', '1.0000', '5.00'],
+    ])
+    render(<FuelRecordForm {...PROPS} record={stored} />)
+    await editLoaded()
+    fireEvent.click(removeButton(2))
+    await waitFor(() => expect(line(2, 'liters')).toBeNull())
+
+    const body = await submitAndPut()
+    expect(body.lines).toEqual([
+      { fuel_type: 'gasoline', ethanol_pct: null, liters: 10, price_per_unit: 1, cost: 10 },
+      { fuel_type: 'gasoline', ethanol_pct: null, liters: 5, price_per_unit: 1, cost: 5 },
+    ])
+  })
+})
+
+describe('9. removing back to one fuel', () => {
+  it('the fuel left lands in the top boxes, its total less the rebate clamped at 0, and the edit collapses', async () => {
+    const stored = record(
+      { liters: '30.000', price_per_unit: '1.2333', cost: '7.00', rebate: '30.00', fuel_type_used: 'e85' },
+      [
+        ['e85', '10.000', '1.2000', '12.00'],
+        ['gasoline', '20.000', '1.2500', '25.00'],
+      ],
+    )
+    render(<FuelRecordForm {...PROPS} record={stored} />)
+    await editLoaded()
+    expect(field('liters')).toBeNull()
+
+    fireEvent.click(removeButton(1))
+    await waitFor(() => expect(field('liters')).not.toBeNull())
+    expect(line(0, 'liters')).toBeNull()
+    expect(field('liters')?.value).toBe('20')
+    expect(field('price_per_unit')?.value).toBe('1.25')
+    expect(field('fuel_type_used')?.value).toBe('gasoline')
+    // 25.00 less a 30.00 rebate is 0, as totalFor clamps it.
+    expect(field('cost')?.value).toBe('0')
+
+    const body = await submitAndPut()
+    expect(body).toMatchObject({
+      lines: [],
+      liters: 20,
+      price_per_unit: 1.25,
+      price_basis: 'per_volume',
+      cost: 0,
+      rebate: 30,
+      fuel_type_used: 'gasoline',
+    })
+  })
+})
+
+describe('9. removing back to one fuel on a car that also plugs in', () => {
+  it("the fuel left is a pick, so the plug-in's fill rule doesn't swap it", async () => {
+    vehicle = mockVehicle({ fuel_type: 'e85', fuel_type_secondary: 'electric' })
+    render(<FuelRecordForm {...PROPS} />)
+    await created()
+    type(field('odometer_km'), '1000')
+    await addFuel()
+    fillLine(0, 'e85', '20', '1')
+    fillLine(1, 'gasoline', '10', '1.5')
+    fireEvent.click(removeButton(1))
+    await waitFor(() => expect(field('liters')).not.toBeNull())
+    expect(field('fuel_type_used')?.value).toBe('gasoline')
+
+    const body = await submitAndPost()
+    expect(body).toMatchObject({ liters: 10, price_per_unit: 1.5, cost: 15, fuel_type_used: 'gasoline' })
+    expect(Object.keys(body)).not.toContain('lines')
+  })
+})
+
+describe('10 and 14. line validation', () => {
+  it('10. a line with nothing in it says what it needs, and an ethanol over 100 is out of range', async () => {
+    render(<FuelRecordForm {...PROPS} />)
+    await created()
+    type(field('odometer_km'), '1000')
+    await addFuel()
+    type(line(0, 'ethanol_pct'), '101')
+    fireEvent.submit(drawerForm())
+
+    // Fuel 1 took the fill's own fuel, the car's gasoline; fuel 2 has none.
+    expect(await screen.findAllByText('Pick the fuel')).toHaveLength(1)
+    expect(document.getElementById('fuel-line-1-fuel_type-error')?.textContent).toBe('Pick the fuel')
+    expect(screen.getAllByText('Enter how much of this fuel went in')).toHaveLength(2)
+    expect(screen.getAllByText('Enter a price or a total for this fuel')).toHaveLength(2)
+    expect(screen.getByText('Ethanol must be between 0 and 100%')).toBeInTheDocument()
+    expect(mockedApiPost).not.toHaveBeenCalled()
+  })
+
+  it('14. a line volume of 0 has to be more than 0', async () => {
+    render(<FuelRecordForm {...PROPS} />)
+    await created()
+    type(field('odometer_km'), '1000')
+    await addFuel()
+    fillLine(0, 'gasoline', '0', '1')
+    fillLine(1, 'e85', '10', '1')
+    fireEvent.submit(drawerForm())
+    expect(await screen.findByText('The volume has to be more than 0')).toBeInTheDocument()
+    expect(mockedApiPost).not.toHaveBeenCalled()
+  })
+
+  it('14. a line price is capped where the API caps it, per litre', async () => {
+    unitState.units = IMPERIAL_UNITS
+    render(<FuelRecordForm {...PROPS} />)
+    await created()
+    type(field('odometer_km'), '1000')
+    await addFuel()
+    // 3.7 billion a gallon is under the per-litre cap; 3.8 billion is over it.
+    fillLine(0, 'gasoline', '1', '3700000000')
+    fillLine(1, 'e85', '1', '3800000000')
+    fireEvent.submit(drawerForm())
+    expect(await screen.findByText('Price too large')).toBeInTheDocument()
+    expect(document.getElementById('fuel-line-1-price_per_unit-error')?.textContent).toBe('Price too large')
+    expect(document.getElementById('fuel-line-0-price_per_unit-error')).toBeNull()
+    expect(mockedApiPost).not.toHaveBeenCalled()
+  })
+
+  it("14. a rebate can't be more than the fuels cost", async () => {
+    render(<FuelRecordForm {...PROPS} />)
+    await created()
+    type(field('odometer_km'), '1000')
+    await addFuel()
+    fillLine(0, 'gasoline', '10', '1')
+    fillLine(1, 'e85', '10', '1')
+    type(field('rebate'), '20.01')
+    fireEvent.submit(drawerForm())
+    expect(await screen.findByText("The rebate can't be more than the fuels cost")).toBeInTheDocument()
+    expect(mockedApiPost).not.toHaveBeenCalled()
+
+    type(field('rebate'), '20')
+    const body = await submitAndPost()
+    expect(body.rebate).toBe(20)
+  })
+
+  it('14. a line priced 0 with a total of 0 still saves', async () => {
+    render(<FuelRecordForm {...PROPS} />)
+    await created()
+    type(field('odometer_km'), '1000')
+    await addFuel()
+    fillLine(0, 'gasoline', '10', '0')
+    type(line(0, 'cost'), '0')
+    fillLine(1, 'e85', '10', '1')
+
+    const body = await submitAndPost()
+    expect((body.lines as Array<Record<string, unknown>>)[0]).toMatchObject({ price_per_unit: 0, cost: 0 })
+  })
+})
+
+describe('11. the tank box in lines mode', () => {
+  it('shows on a flex car and its value is sent', async () => {
+    render(<FuelRecordForm {...PROPS} />)
+    await created()
+    type(field('odometer_km'), '1000')
+    await addFuel()
+    expect(tankBox()).not.toBeNull()
+    fillLine(0, 'gasoline', '30', '1')
+    fillLine(1, 'e85', '20', '1.25')
+    type(tankBox(), '42')
+
+    const body = await submitAndPost()
+    expect(body.tank_ethanol_pct).toBe(42)
+  })
+
+  it('shows on an electric and E85 car promoted from empty top boxes, and LiveLink is asked', async () => {
+    vehicle = mockVehicle({ fuel_type: 'electric', fuel_type_secondary: 'e85' })
+    render(<FuelRecordForm {...PROPS} />)
+    await created()
+    // The empty top boxes read as a charge here: the fuel follows the car's own, electric.
+    expect(field('fuel_type_used')?.value).toBe('electric')
+    expect(tankBox()).toBeNull()
+    expect(lastSuggestionAsk()?.enabled).toBe(false)
+    // A new fill on an electric car starts per kWh, which blocks the split until it's per volume.
+    expect(addButton()).toBeDisabled()
+    type(field('price_basis'), 'per_volume')
+
+    await addFuel()
+    await waitFor(() => expect(tankBox()).not.toBeNull())
+    expect(lastSuggestionAsk()?.enabled).toBe(true)
+    type(field('odometer_km'), '1000')
+    fillLine(0, 'gasoline', '30', '1')
+    fillLine(1, 'e85', '20', '1.25')
+    type(tankBox(), '30')
+
+    const body = await submitAndPost()
+    expect(body.tank_ethanol_pct).toBe(30)
+    expect(body.lines).toHaveLength(2)
+  })
+})
+
+describe('16. the create pre-checks in lines mode', () => {
+  it('a full lined fill needs a reading, and the lines count as the amount', async () => {
+    render(<FuelRecordForm {...PROPS} />)
+    await created()
+    await addFuel()
+    fillLine(0, 'gasoline', '30', '1')
+    fillLine(1, 'e85', '20', '1.25')
+    fireEvent.submit(drawerForm())
+    expect(
+      await screen.findByText('Enter a reading for a full tank: the odometer, or engine hours on a vehicle tracked by hours'),
+    ).toBeInTheDocument()
+    expect(mockedApiPost).not.toHaveBeenCalled()
+
+    type(field('odometer_km'), '1000')
+    await submitAndPost()
+    expect(screen.queryByText(/^Enter the amount, or check/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/needs the amount filled/)).not.toBeInTheDocument()
+  })
+})
+
+describe('17. a hidden incompatible value', () => {
+  it("a stored kWh of 0 with no kWh box doesn't block the split and goes out as null", async () => {
+    render(<FuelRecordForm {...PROPS} record={record({ kwh: '0' })} />)
+    await editLoaded()
+    expect(field('kwh')).toBeNull()
+    await addFuel()
+    fillLine(1, 'e85', '10', '1')
+
+    const body = await submitAndPut()
+    expect(body.kwh).toBeNull()
+    expect(body.lines).toHaveLength(2)
+  })
+})
+
+describe('a lined record on a car that is not flex', () => {
+  it('shows its lines read-only, offers no add or remove, and a save keeps them', async () => {
+    vehicle = mockVehicle({ fuel_type_secondary: null, is_flex_fuel: false })
+    render(<FuelRecordForm {...PROPS} record={grossAndNet()} />)
+    await editLoaded()
+    expect(line(0, 'liters')?.value).toBe('40')
+    expect(line(0, 'liters')?.readOnly).toBe(true)
+    expect(line(1, 'fuel_type')).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Remove fuel 1' })).toBeNull()
+    expect(addButton()).toBeNull()
+    type(field('notes'), 'washed it')
+
+    const body = await submitAndPut()
+    expect(Object.keys(body)).not.toContain('lines')
+    for (const key of DERIVED) expect(Object.keys(body), key).not.toContain(key)
+  })
+})
+
+describe('17. a stored tank pair', () => {
+  it('goes out as null with the lines, which the server would refuse otherwise', async () => {
+    vehicle = mockVehicle({ fuel_type: 'propane_lpg', fuel_type_secondary: 'e85' })
+    render(<FuelRecordForm {...PROPS} record={record({ tank_size_kg: '9.07', tank_quantity: 1 })} />)
+    await editLoaded()
+    await addFuel()
+    fillLine(1, 'e85', '10', '1')
+
+    const body = await submitAndPut()
+    expect(body).toMatchObject({ tank_size_kg: null, tank_quantity: null })
+    expect(body.lines).toHaveLength(2)
+  })
+
+  it('stays out of a lined save when none is stored, as a single save leaves it', async () => {
+    render(<FuelRecordForm {...PROPS} record={record()} />)
+    await editLoaded()
+    await addFuel()
+    fillLine(1, 'e85', '10', '1')
+
+    const body = await submitAndPut()
+    expect(Object.keys(body)).not.toContain('tank_size_kg')
+    expect(Object.keys(body)).not.toContain('tank_quantity')
+  })
+})
+
+describe('2. the hidden top boxes in lines mode', () => {
+  it("aren't checked, so unreadable text left in one can't block the save", async () => {
+    render(<FuelRecordForm {...PROPS} />)
+    await created()
+    type(field('odometer_km'), '1000')
+    type(field('liters'), 'abc')
+    type(field('cost'), 'abc')
+    await addFuel()
+    expect(line(0, 'liters')?.value).toBe('')
+    fillLine(0, 'gasoline', '30', '1')
+    fillLine(1, 'e85', '20', '1.25')
+
+    const body = await submitAndPost()
+    expect(body.lines).toHaveLength(2)
+  })
+})
+
+describe('12. gross and net, the proof checklist (metric, gasoline and E85)', () => {
+  it('create: the net total promotes to a gross line, and the POST carries gross lines and the rebate', async () => {
+    render(<FuelRecordForm {...PROPS} />)
+    await created()
+    type(field('odometer_km'), '1000')
+    type(field('liters'), '40')
+    type(field('price_per_unit'), '1.5')
+    type(field('rebate'), '2.00')
+    await waitFor(() => expect(field('cost')?.value).toBe('58'))
+
+    await addFuel()
+    expect(line(0, 'fuel_type')?.value).toBe('gasoline')
+    expect(line(0, 'liters')?.value).toBe('40')
+    expect(line(0, 'price_per_unit')?.value).toBe('1.5')
+    expect(line(0, 'cost')?.value).toBe('60')
+    fillLine(1, 'e85', '10', '1.2')
+    await waitFor(() => expect(line(1, 'cost')?.value).toBe('12'))
+    expect(summary('volume')).toBe('50.00 L')
+    expect(summary('total')).toBe('$70.00')
+    expect(summary('price')).toBe('$1.4400')
+
+    const body = await submitAndPost()
+    expect(body.lines).toEqual([
+      { fuel_type: 'gasoline', ethanol_pct: null, liters: 40, price_per_unit: 1.5, cost: 60 },
+      { fuel_type: 'e85', ethanol_pct: null, liters: 10, price_per_unit: 1.2, cost: 12 },
+    ])
+    expect(body.rebate).toBe(2)
+    for (const key of DERIVED) expect(Object.keys(body), key).not.toContain(key)
+  })
+
+  it('edit: a rebate change moves only the summary and goes out alone; removing fuel 2 collapses to the net', async () => {
+    render(<FuelRecordForm {...PROPS} record={grossAndNet()} />)
+    await editLoaded()
+    expect(summary('total')).toBe('$70.00')
+    type(field('rebate'), '5.00')
+    await waitFor(() => expect(summary('total')).toBe('$67.00'))
+    expect(line(0, 'cost')?.value).toBe('60')
+
+    let body = await submitAndPut()
+    expect(body.rebate).toBe(5)
+    expect(Object.keys(body)).not.toContain('cost')
+    expect(Object.keys(body)).not.toContain('lines')
+
+    fireEvent.click(removeButton(2))
+    await waitFor(() => expect(field('cost')).not.toBeNull())
+    expect(field('cost')?.value).toBe('55')
+    body = await submitAndPut()
+    expect(body).toMatchObject({
+      lines: [],
+      liters: 40,
+      price_per_unit: 1.5,
+      cost: 55,
+      rebate: 5,
+      fuel_type_used: 'gasoline',
+    })
+  })
+})
+
+describe('13. canonical origins', () => {
+  const SETS: Array<[string, UnitSet]> = [
+    ['metric', METRIC_UNITS],
+    ['US gallons', IMPERIAL_UNITS],
+    ['UK gallons', UK_IMPERIAL_UNITS],
+  ]
+  const singleFill = (overrides: Record<string, unknown> = {}): FuelRecord =>
+    record({ liters: '17.034', price_per_unit: '0.7975', cost: '13.59', ...overrides })
+  const twoLines = (): FuelRecord =>
+    record({ liters: '27.034', price_per_unit: '0.8726', cost: '23.59', fuel_type_used: 'e85' }, [
+      ['gasoline', '17.034', '0.7975', '13.59'],
+      ['e85', '10.000', '1.0000', '10.00'],
+    ])
+
+  it.each(SETS)('(a) %s: a promoted single fill sends fuel 1 at its stored litres and price', async (_set, units) => {
+    unitState.units = units
+    render(<FuelRecordForm {...PROPS} record={singleFill()} />)
+    await editLoaded()
+    await addFuel()
+    fillLine(1, 'e85', '10', '1')
+
+    const body = await submitAndPut()
+    expect((body.lines as Array<Record<string, unknown>>)[0]).toMatchObject({ liters: 17.034, price_per_unit: 0.7975 })
+  })
+
+  it.each(SETS)('(b) %s: removing fuel 2 sends fuel 1 at its stored litres and price', async (_set, units) => {
+    unitState.units = units
+    render(<FuelRecordForm {...PROPS} record={twoLines()} />)
+    await editLoaded()
+    fireEvent.click(removeButton(2))
+    await waitFor(() => expect(field('liters')).not.toBeNull())
+
+    const body = await submitAndPut()
+    expect(body).toMatchObject({ lines: [], liters: 17.034, price_per_unit: 0.7975 })
+  })
+
+  it.each(SETS)('(c) %s: a stored line with only its total retyped keeps its litres and price', async (_set, units) => {
+    unitState.units = units
+    render(<FuelRecordForm {...PROPS} record={twoLines()} />)
+    await editLoaded()
+    type(line(0, 'cost'), '14')
+
+    const body = await submitAndPut()
+    expect((body.lines as Array<Record<string, unknown>>)[0]).toEqual({
+      fuel_type: 'gasoline',
+      ethanol_pct: null,
+      liters: 17.034,
+      price_per_unit: 0.7975,
+      cost: 14,
+    })
+  })
+
+  it.each([
+    ['US gallons', IMPERIAL_UNITS],
+    ['UK gallons', UK_IMPERIAL_UNITS],
+  ] as const)('(d) %s: a NULL-basis price promoted untouched stays per litre', async (_set, units) => {
+    unitState.units = units
+    render(<FuelRecordForm {...PROPS} record={singleFill({ price_basis: null })} />)
+    await editLoaded()
+    await addFuel()
+    fillLine(1, 'e85', '10', '1')
+
+    const body = await submitAndPut()
+    expect((body.lines as Array<Record<string, unknown>>)[0].price_per_unit).toBe(0.7975)
+  })
+
+  it.each([
+    ['US gallons', IMPERIAL_UNITS, US_GALLON_L],
+    ['UK gallons', UK_IMPERIAL_UNITS, UK_GALLON_L],
+  ] as const)('(d) %s: a NULL-basis price retyped per gallon before the promote converts per litre', async (_set, units, factor) => {
+    unitState.units = units
+    render(<FuelRecordForm {...PROPS} record={singleFill({ price_basis: null })} />)
+    await editLoaded()
+    type(field('price_per_unit'), '3.019')
+    await addFuel()
+    fillLine(1, 'e85', '10', '1')
+
+    const body = await submitAndPut()
+    const price = (body.lines as Array<Record<string, number>>)[0].price_per_unit
+    expect(price).toBeCloseTo(3.019 / factor, 6)
+    expect(price).not.toBe(0.7975)
+  })
+})

@@ -15,7 +15,7 @@
  * where float maths would round 1 × 1.0050 down to 1.00.
  */
 
-type Amount = string | number
+import { productCents, scaled, type Amount } from './exactDecimal'
 
 export interface SavedUsageCost {
   quantity: Amount
@@ -52,35 +52,6 @@ export interface EstimateOptions {
 const QUANTITY_PLACES = 13
 const UNIT_PLACES = 4
 
-/**
- * A number as the decimal text JSON.stringify sends: the shortest that reads
- * back as it, which the server rounds once. toFixed would round it first, so
- * 1.000000000000045 would go up twice.
- */
-function decimalText(value: number): string {
-  const text = String(value)
-  const exp = /^(-?)(\d+)(?:\.(\d+))?e([+-]\d+)$/.exec(text)
-  if (!exp) return text
-  const [, sign, whole, frac = '', power] = exp
-  const digits = whole + frac
-  const point = whole.length + Number(power)
-  if (point <= 0) return `${sign}0.${'0'.repeat(-point)}${digits}`
-  if (point >= digits.length) return sign + digits + '0'.repeat(point - digits.length)
-  return `${sign}${digits.slice(0, point)}.${digits.slice(point)}`
-}
-
-/** `value` as an integer count of 10^-places, rounded half up. */
-function scaled(value: Amount, places: number): bigint {
-  const text = typeof value === 'number' ? decimalText(value) : value.trim()
-  const match = /^(-?)(\d*)(?:\.(\d*))?$/.exec(text)
-  if (!match) return 0n
-  const [, sign, whole, frac = ''] = match
-  const padded = (frac + '0'.repeat(places + 1)).slice(0, places + 1)
-  let units = BigInt((whole || '0') + padded.slice(0, places))
-  if (Number(padded[places]) >= 5) units += 1n
-  return sign === '-' ? -units : units
-}
-
 /** Whether a quantity the form holds is the saved one, at the server's 13 places. */
 export function sameQuantity(quantity: number, saved: Amount): boolean {
   return scaled(quantity, QUANTITY_PLACES) === scaled(saved, QUANTITY_PLACES)
@@ -88,10 +59,7 @@ export function sameQuantity(quantity: number, saved: Amount): boolean {
 
 /** unit × quantity in cents, half up, as the server's quantize(0.01, ROUND_HALF_UP). */
 function priced(unit: Amount, quantity: number): number {
-  const product = scaled(unit, UNIT_PLACES) * scaled(quantity, QUANTITY_PLACES)
-  const shift = 10n ** BigInt(UNIT_PLACES + QUANTITY_PLACES - 2)
-  const cents = (product + shift / 2n) / shift
-  return Number(cents) / 100
+  return productCents(unit, UNIT_PLACES, quantity, QUANTITY_PLACES)
 }
 
 /**

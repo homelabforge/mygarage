@@ -14,7 +14,10 @@ import {
   makeOptionalEngineHoursSchema,
   makeNotesSchema,
   makeNumericField,
+  UNIT_PRICE_MAX,
 } from './shared'
+import { priceOverCanonicalMax } from '@/utils/decimalSafe'
+import { pumpTotal, sumCents } from '@/utils/fuelLineMoney'
 import {
   FUEL_GRADE_VALUES,
   FUEL_TYPE_VALUES,
@@ -76,6 +79,46 @@ const optionalEnum = <T extends readonly [string, ...string[]]>(values: T) =>
     .union([z.enum(values), z.literal(''), z.undefined()])
     .optional()
     .transform((v) => (v === '' || v === undefined ? undefined : v))
+
+/** The fuels a line can be, as the API's FuelLineIn takes them. */
+export const FUEL_LINE_TYPES = ['gasoline', 'e85'] as const
+
+/** Something typed in the box. A value that failed its own check still counts, so it keeps that message. */
+const filled = (value: unknown): boolean => value !== undefined && value !== null && value !== ''
+
+/**
+ * What a fill-up with 2 or 3 fuels needs from each line, and the rebate check
+ * against their gross. One fuel never reaches here, since the form sends no lines then.
+ */
+const checkFuelLines = (
+  t: TFunction,
+  ctx: z.RefinementCtx,
+  lines: ReadonlyArray<Record<string, unknown>> | undefined,
+  rebate: unknown,
+  units: UnitSet,
+): void => {
+  if (!lines || lines.length < 2) return
+  const gross: number[] = []
+  lines.forEach((line, index) => {
+    const issue = (name: string, key: string): void => {
+      ctx.addIssue({ code: 'custom', path: ['lines', index, name], message: t(key) })
+    }
+    const { fuel_type: fuel, liters, price_per_unit: price, cost } = line
+    if (!filled(fuel)) issue('fuel_type', 'common:validation.fuel.lineFuelRequired')
+    if (!filled(liters)) issue('liters', 'common:validation.fuel.lineVolumeRequired')
+    else if (liters === 0) issue('liters', 'common:validation.fuel.lineVolumePositive')
+    if (!filled(price) && !filled(cost)) issue('price_per_unit', 'common:validation.fuel.linePriceOrTotal')
+    // A line is always per volume, so its cap is the per-litre one.
+    if (typeof price === 'number' && priceOverCanonicalMax(price, UNIT_PRICE_MAX, units, 'per_volume')) {
+      issue('price_per_unit', 'common:validation.price.tooLarge')
+    }
+    if (typeof cost === 'number') gross.push(cost)
+    else if (typeof liters === 'number' && typeof price === 'number') gross.push(pumpTotal(liters, price))
+  })
+  if (typeof rebate === 'number' && rebate > sumCents(gross)) {
+    ctx.addIssue({ code: 'custom', path: ['rebate'], message: t('common:validation.fuel.rebateOverFuels') })
+  }
+}
 
 /** The API's outside temperature range, in Celsius (backend app/schemas/fuel.py). */
 const OUTSIDE_TEMP_MIN_C = -60
@@ -233,8 +276,28 @@ export const makeFuelRecordSchema = (
       })
       .optional()
       .or(z.literal('')),
+    // Fuel lines (#344): 2 or 3 of them on a flex fuel fill-up, none on any other.
+    lines: z
+      .array(
+        z.object({
+          fuel_type: optionalEnum(FUEL_LINE_TYPES),
+          ethanol_pct: makeNumericField(t, {
+            min: 0,
+            max: 100,
+            negativeKey: 'common:validation.fuel.tankEthanolRange',
+            tooLargeKey: 'common:validation.fuel.tankEthanolRange',
+            invalidKey: 'common:validation.fuel.tankEthanolInvalid',
+            integerKey: 'common:validation.fuel.tankEthanolInvalid',
+          }),
+          liters: makeOptionalVolumeSchema(t),
+          price_per_unit: makeOptionalPricePerUnitSchema(t),
+          cost: makeOptionalCurrencySchema(t),
+        })
+      )
+      .optional(),
   })
   .superRefine((data, ctx) => checkUnitPriceCap(t, ctx, data.price_per_unit, units, data.price_basis))
+  .superRefine((data, ctx) => checkFuelLines(t, ctx, data.lines, data.rebate, units))
 
 // Export both input and output types for Zod v4 zodResolver compatibility
 // z.input = what the form supplies (unknown for coerce fields)
