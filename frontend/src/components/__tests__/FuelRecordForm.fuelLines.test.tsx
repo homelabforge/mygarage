@@ -1879,3 +1879,131 @@ describe('C-H5. the top total and the promote work in exact cents', () => {
     expect(line(0, 'cost')?.value).toBe('32')
   })
 })
+
+describe('C-H6. a rebate edit after a collapse or convert nets the gross it brought down', () => {
+  const SETS = [
+    ['metric', METRIC_UNITS],
+    ['US gallons', IMPERIAL_UNITS],
+    ['UK gallons', UK_IMPERIAL_UNITS],
+  ] as const
+  // Fuel 1's typed 15.00 isn't its 10 L at 1.00.
+  const typedGross = (): FuelRecord =>
+    record({ liters: '30.000', price_per_unit: '1.1667', cost: '35.00', fuel_type_used: 'e85' }, [
+      ['gasoline', '10.000', '1.0000', '15.00'],
+      ['e85', '20.000', '1.0000', '20.00'],
+    ])
+  // 300 L at 0.3333 is 99.99, a cent off the 100.00 the two fuels cost.
+  const centOff = (): FuelRecord =>
+    record({ liters: '300.000', price_per_unit: '0.3333', cost: '100.00', fuel_type_used: 'e85' }, [
+      ['gasoline', '100.000', '0.3333', '33.34'],
+      ['e85', '200.000', '0.3333', '66.66'],
+    ])
+
+  it.each(SETS)('%s: collapsed and then a 2.00 rebate, fuel 1 typed at 15.00 goes out at 13.00', async (_set, units) => {
+    unitState.units = units
+    render(<FuelRecordForm {...PROPS} record={typedGross()} />)
+    await editLoaded()
+    fireEvent.click(removeButton(2))
+    await waitFor(() => expect(field('cost')?.value).toBe('15'))
+    type(field('rebate'), '2')
+    await waitFor(() => expect(field('cost')?.value).toBe('13'))
+
+    const body = await submitAndPut()
+    expect(body).toMatchObject({ lines: [], liters: 10, price_per_unit: 1, cost: 13, rebate: 2 })
+  })
+
+  // Regression guards, the two "then" orders: the collapse and convert already netted a rebate
+  // typed first. Killed by either one writing its gross.
+  it.each(SETS)('%s: a 2.00 rebate and then collapsed, the same 13.00', async (_set, units) => {
+    unitState.units = units
+    render(<FuelRecordForm {...PROPS} record={typedGross()} />)
+    await editLoaded()
+    type(field('rebate'), '2')
+    fireEvent.click(removeButton(2))
+    await waitFor(() => expect(field('cost')?.value).toBe('13'))
+
+    const body = await submitAndPut()
+    expect(body).toMatchObject({ lines: [], liters: 10, price_per_unit: 1, cost: 13, rebate: 2 })
+  })
+
+  it.each(SETS)('%s: converted and then a 5.00 rebate, the 100.00 the fuels cost goes out at 95.00', async (_set, units) => {
+    unitState.units = units
+    vehicle = mockVehicle({ fuel_type_secondary: null, is_flex_fuel: false })
+    render(<FuelRecordForm {...PROPS} record={centOff()} />)
+    await editLoaded()
+    await convertTo('Gasoline')
+    expect(field('cost')?.value).toBe('100')
+    type(field('rebate'), '5')
+    await waitFor(() => expect(field('cost')?.value).toBe('95'))
+
+    const body = await submitAndPut()
+    expect(body).toMatchObject({ lines: [], liters: 300, price_per_unit: 0.3333, cost: 95, rebate: 5 })
+  })
+
+  it.each(SETS)('%s: a 5.00 rebate and then converted, the same 95.00', async (_set, units) => {
+    unitState.units = units
+    vehicle = mockVehicle({ fuel_type_secondary: null, is_flex_fuel: false })
+    render(<FuelRecordForm {...PROPS} record={centOff()} />)
+    await editLoaded()
+    type(field('rebate'), '5')
+    await convertTo('Gasoline')
+    expect(field('cost')?.value).toBe('95')
+
+    const body = await submitAndPut()
+    expect(body).toMatchObject({ lines: [], liters: 300, price_per_unit: 0.3333, cost: 95, rebate: 5 })
+  })
+
+  it('a second rebate edit nets the kept gross again, not the last net', async () => {
+    render(<FuelRecordForm {...PROPS} record={typedGross()} />)
+    await editLoaded()
+    fireEvent.click(removeButton(2))
+    await waitFor(() => expect(field('cost')?.value).toBe('15'))
+    type(field('rebate'), '2')
+    await waitFor(() => expect(field('cost')?.value).toBe('13'))
+    type(field('rebate'), '3')
+    await waitFor(() => expect(field('cost')?.value).toBe('12'))
+  })
+
+  // After any of these the box holds the user's own fill again, so volume times price is the gross.
+  // Regression guards, these and the receipt: killed by a kept gross that outlives the edit.
+  it.each([
+    ['the volume', 'liters', ['12'], '10'],
+    ['the price', 'price_per_unit', ['1.1'], '9'],
+    ['the total', 'cost', ['14'], '8'],
+    // Per tank has no total to work out, so the basis goes there and back.
+    ['the basis', 'price_basis', ['per_tank', 'per_volume'], '8'],
+  ])('after a collapse, a change to %s drops the kept gross, and a 2.00 rebate then nets volume times price', async (_what, id, values, net) => {
+    render(<FuelRecordForm {...PROPS} record={typedGross()} />)
+    await editLoaded()
+    fireEvent.click(removeButton(2))
+    await waitFor(() => expect(field('cost')?.value).toBe('15'))
+    for (const value of values) {
+      type(field(id), value)
+      expect(field(id)?.value).toBe(value)
+    }
+    type(field('rebate'), '2')
+    await waitFor(() => expect(field('cost')?.value).toBe(net))
+  })
+
+  it("after a collapse, a receipt's total drops the kept gross too", async () => {
+    receipts.enabled = true
+    render(<FuelRecordForm {...PROPS} />)
+    await created()
+    type(field('liters'), '10')
+    type(field('price_per_unit'), '1')
+    await addFuel()
+    type(line(0, 'cost'), '15')
+    fillLine(1, 'e85', '1', '1')
+    fireEvent.click(removeButton(2))
+    await waitFor(() => expect(field('cost')?.value).toBe('15'))
+    await waitFor(() => expect(field('receipt_text')).not.toBeNull())
+    fireEvent.change(field('receipt_text') as HTMLElement, { target: { value: 'pump 4 20 L 1.50 30.00' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Parse receipt' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Use draft values' }))
+    await waitFor(() => expect(field('liters')?.value).toBe('20'))
+    expect(field('cost')?.value).toBe('30')
+
+    type(field('rebate'), '2')
+    await waitFor(() => expect(field('cost')?.value).toBe('28'))
+  })
+})
