@@ -1775,3 +1775,107 @@ describe('C-H4. a line with no total goes out at the total the form shows', () =
     await waitFor(() => expect(line(0, 'cost')?.value).toBe('13'))
   })
 })
+
+describe('C-H5. the top total and the promote work in exact cents', () => {
+  it("the single fuel total for 1 L at 1.005 is the pump's 1.01, not float's 1.00", async () => {
+    render(<FuelRecordForm {...PROPS} />)
+    await created()
+    type(field('liters'), '1')
+    type(field('price_per_unit'), '1.005')
+    await waitFor(() => expect(field('cost')?.value).toBe('1.01'))
+  })
+
+  it('promoting 1 L at 1.005 with the automatic total gives fuel 1 a total of 1.01', async () => {
+    render(<FuelRecordForm {...PROPS} />)
+    await created()
+    type(field('odometer_km'), '1000')
+    type(field('liters'), '1')
+    type(field('price_per_unit'), '1.005')
+    await waitFor(() => expect(field('cost')?.value).not.toBe(''))
+
+    await addFuel()
+    expect(line(0, 'cost')?.value).toBe('1.01')
+    fillLine(1, 'e85', '1', '1')
+    const body = await submitAndPost()
+    expect((body.lines as Array<Record<string, unknown>>)[0].cost).toBe(1.01)
+  })
+
+  // An auto total off a NULL-basis price reads the per-litre number against gallons. Promoted,
+  // the price goes per gallon, and fuel 1 totals that, not the 3.99 the top box showed.
+  it.each([
+    ['US gallons', IMPERIAL_UNITS, '15.1'],
+    ['UK gallons', UK_IMPERIAL_UNITS, '18.13'],
+  ] as const)("%s: an automatic total promotes at fuel 1's own pump total, even off a NULL-basis price", async (_set, units, pumped) => {
+    unitState.units = units
+    render(<FuelRecordForm {...PROPS} record={record({ liters: '17.034', price_per_unit: '0.7975', cost: '13.59', price_basis: null })} />)
+    await editLoaded()
+    type(field('liters'), '5')
+    await waitFor(() => expect(field('cost')?.value).toBe('3.99'))
+
+    await addFuel()
+    expect(line(0, 'cost')?.value).toBe(pumped)
+  })
+
+  it('an edit typed before the vehicle answers totals as automatic too, so it promotes at the pump total', async () => {
+    unitState.units = IMPERIAL_UNITS
+    const waiting: Array<(value: unknown) => void> = []
+    vehicleAnswers(() => new Promise((resolve) => waiting.push(resolve)))
+    render(<FuelRecordForm {...PROPS} record={record({ liters: '17.034', price_per_unit: '0.7975', cost: '13.59', price_basis: null })} />)
+    await waitFor(() => expect(field('liters')).not.toBeNull())
+    type(field('liters'), '5')
+    expect(field('cost')?.value).toBe('13.59')
+    await act(async () => {
+      for (const resolve of waiting) resolve({ data: vehicle })
+    })
+    await waitFor(() => expect(field('cost')?.value).toBe('3.99'))
+
+    await addFuel()
+    expect(line(0, 'cost')?.value).toBe('15.1')
+  })
+
+  // Regression guard: the collapse brings fuel 1's typed total down, which isn't the form's own.
+  it('an automatic total promoted, retyped on fuel 1 and collapsed, promotes again at the retyped total', async () => {
+    render(<FuelRecordForm {...PROPS} />)
+    await created()
+    type(field('liters'), '10')
+    type(field('price_per_unit'), '1')
+    await waitFor(() => expect(field('cost')?.value).toBe('10'))
+    await addFuel()
+    type(line(0, 'cost'), '15')
+    fillLine(1, 'e85', '1', '1')
+    fireEvent.click(removeButton(2))
+    await waitFor(() => expect(field('cost')?.value).toBe('15'))
+
+    await addFuel()
+    expect(line(0, 'cost')?.value).toBe('15')
+  })
+
+  // Regression guards, these two: neither total is the form's own, so each keeps net plus rebate.
+  it("a stored total kept on an edit promotes as itself, not the pump's", async () => {
+    render(<FuelRecordForm {...PROPS} record={record({ liters: '10.000', price_per_unit: '1.0050', cost: '12.00' })} />)
+    await editLoaded()
+    await addFuel()
+    expect(line(0, 'cost')?.value).toBe('12')
+  })
+
+  it("a receipt's total, a car wash on the same swipe, promotes as itself after an automatic one", async () => {
+    receipts.enabled = true
+    mockedApiPost.mockImplementation((url: string) =>
+      Promise.resolve({ data: url.endsWith('/parse-receipt') ? { draft: { ...RECEIPT_DRAFT, cost: 32 }, source: 'llm', attachable: false } : {} }),
+    )
+    render(<FuelRecordForm {...PROPS} />)
+    await created()
+    type(field('liters'), '10')
+    type(field('price_per_unit'), '1')
+    await waitFor(() => expect(field('cost')?.value).toBe('10'))
+    await waitFor(() => expect(field('receipt_text')).not.toBeNull())
+    fireEvent.change(field('receipt_text') as HTMLElement, { target: { value: 'pump 4 20 L 1.50 32.00' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Parse receipt' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Use draft values' }))
+    await waitFor(() => expect(field('cost')?.value).toBe('32'))
+    await waitFor(() => expect(field('liters')?.value).toBe('20'))
+
+    await addFuel()
+    expect(line(0, 'cost')?.value).toBe('32')
+  })
+})

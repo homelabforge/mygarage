@@ -1095,6 +1095,14 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   // price, rebate, basis and cost tell the held landing whether to total again: a cost typed
   // after them stays, and one typed before them doesn't stop the re-total.
   const typedSinceReceiptRef = useRef(new Set<string>())
+  // Whether the top total is the form's own pump total, not one typed, kept from the record or
+  // brought down from lines. A promote rebuilds that one from the pump, exactly.
+  const autoTotalRef = useRef(false)
+  const writeAutoTotal = useCallback((total: number | undefined): void => {
+    if (total === undefined) return
+    autoTotalRef.current = true
+    setValue('cost', total)
+  }, [setValue])
   useOnUserEdit(subscribe, ['odometer_km', 'liters', 'price_per_unit', 'rebate', 'price_basis', 'cost'], (_values, name) => {
     // A price, rebate or basis typed after the cost gets to total again, so the cost mark goes.
     const typed = typedSinceReceiptRef.current
@@ -1109,6 +1117,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     typedSinceReceiptRef.current.clear()
     setPendingReceipt(receiptDraft)
     if (receiptDraft.cost != null) {
+      autoTotalRef.current = false
       setValue('cost', Number(receiptDraft.cost), { shouldValidate: true })
     }
     // A charge receipt's price is per kWh, and the rest are per litre. One the loaded vehicle has
@@ -1180,10 +1189,9 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     const priceNum = readNumber(values.price_per_unit)
     if (volumeNum === undefined || priceNum === undefined) return undefined
 
-    // Total Cost is the NET the driver actually paid: gross minus any
-    // rebate/points. Clamp at 0 so an over-large rebate can't go negative.
-    const net = volumeNum * priceNum - (readNumber(values.rebate) ?? 0)
-    return parseFloat(Math.max(0, net).toFixed(2))
+    // Total Cost is the NET the driver actually paid: the pump's total less any rebate, in exact
+    // cents and clamped at 0 so an over-large rebate can't go negative.
+    return netFromGross(pumpTotal(volumeNum, priceNum), readNumber(values.rebate))
   }, [record, editPricedBox, showGallons, showPropane, showKwh, isElectric])
 
   // Total cost follows volume/energy, price and rebate on user edits only
@@ -1206,6 +1214,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     // A retyped price is the user's, whatever basis it ends up under. Cleared here, before this
     // edit can total, since totalFor holds back an accepted price that's off its basis.
     if (name === 'price_per_unit') acceptedPriceBasisRef.current = null
+    if (name === 'cost') autoTotalRef.current = false
     const before = name === 'liters' ? { ...values, liters: litresBeforeRef.current } : values
     if (name === 'liters') litresBeforeRef.current = values.liters
     if (!editReadyRef.current) {
@@ -1214,8 +1223,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     }
     // An edit re-totals only on its priced box, the price and the rebate.
     if (name === 'cost' || (record && !editTotals(name, values, before))) return
-    const total = totalFor(values)
-    if (total !== undefined) setValue('cost', total)
+    writeAutoTotal(totalFor(values))
   })
 
   // The basis message goes once there's a new answer to it: an amount, the missed box or the basis.
@@ -1275,8 +1283,10 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     const rebate = readNumber(values.rebate)
     // A line's total is what the pump said, before the rebate. A 0 total with a rebate might be
     // the clamp hiding a rebate bigger than the fill, so the pump total is the real gross then.
+    // So is it when the form worked the total out itself.
     const clamped = net === 0 && (rebate ?? 0) > 0 && litres !== undefined && price !== undefined
-    const gross = clamped ? pumpTotal(litres, price) : net === undefined ? undefined : grossFromNet(net, rebate)
+    const auto = autoTotalRef.current && litres !== undefined && price !== undefined
+    const gross = clamped || auto ? pumpTotal(litres, price) : net === undefined ? undefined : grossFromNet(net, rebate)
     const fuel = values.fuel_type_used
     fuelLines.appendLines(
       [
@@ -1325,6 +1335,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     // The line's fuel is a pick, so a plug-in's fill rule leaves it alone.
     fuelPickedRef.current = true
     setValue('fuel_type_used', line?.fuel_type)
+    autoTotalRef.current = false
     setValue('cost', gross === undefined ? undefined : netFromGross(gross, readNumber(getValues('rebate'))))
     fuelLines.clearLines()
   }
@@ -1392,8 +1403,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     earlyEditsRef.current = []
     editReadyRef.current = true
     setEditReady(true)
-    if (total !== undefined) setValue('cost', total)
-  }, [vehicleLoaded, editTotals, totalFor, setValue])
+    writeAutoTotal(total)
+  }, [vehicleLoaded, editTotals, totalFor, writeAutoTotal])
 
   // The fill-up is saved by now: a failed upload is a warning per file, never a lost record.
   const attachReceiptsTo = async (recordId: number): Promise<void> => {
@@ -1783,11 +1794,10 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     // A price, rebate or basis typed while the receipt waited totalled the old amounts, so total
     // again now they've landed, as an accept after load would. A cost typed after them stays.
     if (['price_per_unit', 'rebate', 'price_basis'].some((name) => typed.has(name)) && !typed.has('cost')) {
-      const total = totalFor(getValues())
-      if (total !== undefined) setValue('cost', total)
+      writeAutoTotal(totalFor(getValues()))
     }
     setPendingReceipt(null)
-  }, [vehicleLoaded, pendingReceipt, tracksDistance, showGallons, showKwh, basisOffered, acceptUnitField, setValue, getValues, totalFor, u.distance, u.volume])
+  }, [vehicleLoaded, pendingReceipt, tracksDistance, showGallons, showKwh, basisOffered, acceptUnitField, setValue, getValues, totalFor, writeAutoTotal, u.distance, u.volume])
 
   // #164 — grade fields follow the fuel DISPENSED when one is chosen, else
   // the vehicle's primary type: a flex vehicle filling E85 rates an octane,
@@ -1920,11 +1930,8 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
     const basis = basisFromFill(volume, shownAmount(showKwh, filledKwh), takesBoth && missed ? missedKind === 'charge' : !!isElectric)
     if (getValues('price_basis') !== basis) setValue('price_basis', basis)
     // The pick it replaced had no total to give, so a cost nobody typed since gets this basis's one.
-    if (fellBack && !typedSinceReceiptRef.current.has('cost')) {
-      const total = totalFor(getValues())
-      if (total !== undefined) setValue('cost', total)
-    }
-  }, [record, vehicleLoaded, basisOffered, filledLiters, filledKwh, filledPropane, showGallons, showKwh, showPropane, isElectric, takesBoth, missed, missedKind, getValues, setValue, totalFor])
+    if (fellBack && !typedSinceReceiptRef.current.has('cost')) writeAutoTotal(totalFor(getValues()))
+  }, [record, vehicleLoaded, basisOffered, filledLiters, filledKwh, filledPropane, showGallons, showKwh, showPropane, isElectric, takesBoth, missed, missedKind, getValues, setValue, totalFor, writeAutoTotal])
 
   // The car's own fuel was the default, so a range-extender's petrol saved as electric and a
   // plug-in's charge as gasoline. On a car that takes both, a new one's fuel follows the box
