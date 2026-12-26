@@ -9,6 +9,7 @@ import { Button, Field, Input, Select, Textarea, registerDecimal } from './ui'
 import type { TollTransaction, TollTransactionCreate, TollTransactionUpdate, TollTag } from '../types/toll'
 import { makeTollTransactionSchema, type TollTransactionFormData } from '../schemas/tollTransaction'
 import { useCreateTollTransaction, useUpdateTollTransaction } from '../hooks/queries/useTollRecords'
+import { useCurrencyDigits } from '../hooks/useCurrencyDigits'
 import { applyServerErrors } from '../utils/apiFormErrors'
 import { actionErrorMessage } from '../utils/httpErrorHandler'
 import { formatDateForInput } from '@/utils/dateUtils'
@@ -27,6 +28,7 @@ export default function TollTransactionForm({ vin, tollTags, transaction, onClos
   const [error, setError] = useState<string | null>(null)
   const createMutation = useCreateTollTransaction(vin)
   const updateMutation = useUpdateTollTransaction(vin)
+  const moneyDigits = useCurrencyDigits()
 
   // Zod bakes its messages in at construction, so the schema is rebuilt when
   // the language changes. Only the resolver depends on it — no fetch, no
@@ -126,7 +128,7 @@ export default function TollTransactionForm({ vin, tollTags, transaction, onClos
             <Field id="amount" label={t('common:amount')} required error={errors.amount}>
               <CurrencyInput
                 id="amount"
-                {...registerDecimal(register, 'amount')}
+                {...registerDecimal(register, 'amount', { minFractionDigits: moneyDigits })}
                 placeholder="0.00"
                 invalid={!!errors.amount}
                 disabled={isSubmitting}

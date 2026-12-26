@@ -14,11 +14,16 @@ vi.mock('../../hooks/queries/useSpotRentals', () => ({
 // (hooks/useCurrencyPreference.ts). test-utils provides NO AuthProvider, so mock useCurrencyPreference — the SAME
 // deterministic mock the shipped P6c-2 form tests use — or the suite throws `useAuth must be used within an
 // AuthProvider` before reaching any assertion.
-vi.mock('../../hooks/useCurrencyPreference', () => ({ useCurrencyPreference: () => ({ currencyCode: 'USD', locale: 'en-US', formatCurrency: vi.fn(), symbol: '$' }) }))
+// Mutable so the yen rows can switch the currency.
+const currency = vi.hoisted(() => ({ code: 'USD' }))
+vi.mock('../../hooks/useCurrencyPreference', () => ({ useCurrencyPreference: () => ({ currencyCode: currency.code, locale: 'en-US', formatCurrency: vi.fn(), symbol: '$' }) }))
 
 import BillingEntryForm from '../BillingEntryForm'
 
-beforeEach(() => vi.clearAllMocks())
+beforeEach(() => {
+  vi.clearAllMocks()
+  currency.code = 'USD'
+})
 
 describe('BillingEntryForm — routing + exact payload (SDQ-C)', () => {
   it('create submits the COMPLETE payload (?? null for untouched fields) and routes to create, never update (fails if a field is dropped or a null coercion is lost)', async () => {
@@ -126,6 +131,70 @@ describe('BillingEntryForm: unreadable text in an amount (#332)', () => {
     await user.type(screen.getByLabelText('billingEntryForm.water'), 'abc')
     expect(screen.getByLabelText('billingEntryForm.water')).toHaveValue('abc')
     await user.type(screen.getByLabelText('billingEntryForm.electric'), '40')
-    expect(screen.getByLabelText('common:total')).toHaveValue('540')
+    expect(screen.getByLabelText('common:total')).toHaveValue('540.00')
+  })
+})
+
+describe("BillingEntryForm: money the app writes shows the currency's decimals", () => {
+  const billingOf = (amounts: Record<string, string | null>): SpotRentalBilling => ({
+    id: 5, spot_rental_id: 3, billing_date: '2026-03-01', monthly_rate: null, electric: null,
+    water: null, waste: null, total: null, notes: 'x', created_at: '2026-03-01T00:00:00',
+    ...amounts,
+  }) as unknown as SpotRentalBilling
+
+  const shown = (): string[] =>
+    ['spotRental.monthlyRate', 'billingEntryForm.electric', 'billingEntryForm.water', 'billingEntryForm.waste', 'common:total']
+      .map((label) => (screen.getByLabelText(label) as HTMLInputElement).value)
+
+  const untouchedUpdate = async (): Promise<Record<string, unknown>> => {
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'common:update' }))
+    await waitFor(() => expect(updateMutateAsync).toHaveBeenCalledTimes(1))
+    return updateMutateAsync.mock.calls[0][0]
+  }
+
+  it('an edit shows the stored rate, electric and total with their cents, and the untouched Update sends the same numbers', async () => {
+    render(
+      <BillingEntryForm
+        vin="V1"
+        rentalId={3}
+        billing={billingOf({ monthly_rate: '100.50', electric: '12.30', total: '112.80' })}
+        onClose={vi.fn()}
+        onSuccess={vi.fn()}
+      />,
+    )
+    expect(screen.getByLabelText('spotRental.monthlyRate')).toHaveValue('100.50')
+    expect(screen.getByLabelText('billingEntryForm.electric')).toHaveValue('12.30')
+    expect(screen.getByLabelText('common:total')).toHaveValue('112.80')
+
+    expect(await untouchedUpdate()).toMatchObject({ monthly_rate: 100.5, electric: 12.3, water: null, waste: null, total: 112.8 })
+  })
+
+  // Every box in both currencies, so a box that loses its digits or gets a fixed count fails a row.
+  // The JPY row is a guard: main shows it the same, but a box stuck at 2 places doesn't.
+  it.each([
+    ['USD', ['500', '40', '25.5', '10', '575.5'], ['500.00', '40.00', '25.50', '10.00', '575.50']],
+    ['JPY', ['50000', '4000', '2500', '1000', '57500'], ['50000', '4000', '2500', '1000', '57500']],
+  ])("%s: every amount shows the currency's decimals, and the untouched Update sends the stored numbers", async (code, stored, expected) => {
+    currency.code = code
+    const [monthly_rate, electric, water, waste, total] = stored
+    render(
+      <BillingEntryForm
+        vin="V1"
+        rentalId={3}
+        billing={billingOf({ monthly_rate, electric, water, waste, total })}
+        onClose={vi.fn()}
+        onSuccess={vi.fn()}
+      />,
+    )
+    expect(shown()).toEqual(expected)
+
+    expect(await untouchedUpdate()).toMatchObject({
+      monthly_rate: Number(monthly_rate),
+      electric: Number(electric),
+      water: Number(water),
+      waste: Number(waste),
+      total: Number(total),
+    })
   })
 })

@@ -22,8 +22,10 @@ vi.mock('../../../hooks/queries/useQuickEntryVehicles', () => ({
     ],
   }),
 }))
+// Mutable so the yen test can switch the currency.
+const currency = vi.hoisted(() => ({ code: 'USD' }))
 vi.mock('../../../hooks/useCurrencyPreference', () => ({
-  useCurrencyPreference: () => ({ currencyCode: 'USD', locale: 'en-US', formatCurrency: vi.fn() }),
+  useCurrencyPreference: () => ({ currencyCode: currency.code, locale: 'en-US', formatCurrency: vi.fn() }),
 }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 // #211: the country profile orders the formulas and coverages and names the
@@ -49,7 +51,10 @@ vi.mock('../../InsurancePDFUpload', () => ({
 
 import PolicyForm from '../PolicyForm'
 
-beforeEach(() => vi.clearAllMocks())
+beforeEach(() => {
+  vi.clearAllMocks()
+  currency.code = 'USD'
+})
 
 // A rejection a failed test queued but never used mustn't reach the next one.
 afterEach(dropQueuedOnces(createMutateAsync, updateMutateAsync, replaceMutateAsync))
@@ -857,5 +862,62 @@ describe('PolicyForm — Europe (#211)', () => {
     await user.click(screen.getByRole('button', { name: 'common:update' }))
     await waitFor(() => expect(updateMutateAsync).toHaveBeenCalledTimes(1))
     expect(updateMutateAsync.mock.calls[0][0].vehicles[0]).toMatchObject({ vin: RAM, no_claims_class: 'SF 12' })
+  })
+})
+
+describe("PolicyForm: money the app writes shows the currency's decimals", () => {
+  const box = (id: string): HTMLInputElement => document.getElementById(id) as HTMLInputElement
+  const shown = (): string[] => [
+    (screen.getByLabelText('insurance.policyPremium') as HTMLInputElement).value,
+    box('vehicle-0-share').value,
+    box('vehicle-1-share').value,
+    (screen.getAllByLabelText('insurance.deductible')[0] as HTMLInputElement).value,
+    box('vehicle-0-coverage-collision-deductible').value,
+  ]
+
+  const untouchedUpdate = async (): Promise<Record<string, unknown>> => {
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'common:update' }))
+    await waitFor(() => expect(updateMutateAsync).toHaveBeenCalledTimes(1))
+    return updateMutateAsync.mock.calls[0][0]
+  }
+
+  // The coverage deductible goes out as the string the payload has always sent.
+  const storedNumbers = {
+    premium_amount: 600,
+    vehicles: [
+      { premium_share: 400, deductible: 500, coverages: [{ coverage_key: 'collision', deductible: '500' }] },
+      { premium_share: 200, deductible: null },
+    ],
+  }
+
+  it('an edit shows the premium, shares, deductible and coverage deductible with their cents, and the untouched Update sends the stored numbers', async () => {
+    render(<PolicyForm mode="edit" policy={existing()} onClose={vi.fn()} onSuccess={vi.fn()} />)
+    expect(shown()).toEqual(['600.00', '400.00', '200.00', '500.00', '500.00'])
+    expect(await untouchedUpdate()).toMatchObject(storedNumbers)
+  })
+
+  it('yen: the same policy shows every amount with no cents, and the untouched Update sends the same numbers', async () => {
+    // Guard: main shows these too, but a box stuck at 2 places doesn't.
+    currency.code = 'JPY'
+    render(<PolicyForm mode="edit" policy={existing()} onClose={vi.fn()} onSuccess={vi.fn()} />)
+    expect(shown()).toEqual(['600', '400', '200', '500', '500'])
+    expect(await untouchedUpdate()).toMatchObject(storedNumbers)
+  })
+
+  it("a count slot stays plain: rental reimbursement's maximum days show 30 beside a daily limit of 40.00", async () => {
+    // The days half is a guard: a count is days, not money, so it never pads. The daily limit beside it does.
+    const [first, second] = existing().vehicles ?? []
+    if (!first || !second) throw new Error('fixture has two vehicles')
+    const rental = { coverage_key: 'rental_reimbursement' as const, limit_primary: '40.00', limit_secondary: '30' }
+    const policy = existing({ vehicles: [{ ...first, coverages: [rental] }, second] })
+    render(<PolicyForm mode="edit" policy={policy} onClose={vi.fn()} onSuccess={vi.fn()} />)
+    expect(box('vehicle-0-coverage-rental_reimbursement-limit_primary').value).toBe('40.00')
+    expect(box('vehicle-0-coverage-rental_reimbursement-limit_secondary').value).toBe('30')
+
+    const payload = await untouchedUpdate()
+    expect((payload.vehicles as Array<{ coverages: unknown }>)[0].coverages).toEqual([
+      { coverage_key: 'rental_reimbursement', limit_primary: '40', limit_secondary: '30', deductible: null, premium: null },
+    ])
   })
 })

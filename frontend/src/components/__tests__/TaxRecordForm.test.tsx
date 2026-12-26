@@ -15,7 +15,9 @@ vi.mock('../../hooks/queries/useTaxRecords', () => ({
 // (hooks/useCurrencyPreference.ts:24). The shared renderer provides NO AuthProvider, so mock
 // useCurrencyPreference — the SAME deterministic mock T4/T6 use — to break the chain to useAuth; without
 // it the suite throws `useAuth must be used within an AuthProvider` before reaching any assertion.
-vi.mock('../../hooks/useCurrencyPreference', () => ({ useCurrencyPreference: () => ({ currencyCode: 'USD', locale: 'en-US', formatCurrency: vi.fn() }) }))
+// Mutable so the yen test can switch the currency.
+const currency = vi.hoisted(() => ({ code: 'USD' }))
+vi.mock('../../hooks/useCurrencyPreference', () => ({ useCurrencyPreference: () => ({ currencyCode: currency.code, locale: 'en-US', formatCurrency: vi.fn() }) }))
 // #211: the type select reads the vehicle's country profile; none here.
 vi.mock('../../hooks/useResolvedCountry', () => ({ useResolvedCountry: () => null }))
 vi.mock('../../hooks/queries/useCountryProfile', () => ({ useCountryProfile: () => ({ data: undefined }) }))
@@ -23,7 +25,10 @@ vi.mock('../../services/api', () => ({ default: { get: vi.fn().mockResolvedValue
 
 import TaxRecordForm from '../TaxRecordForm'
 
-beforeEach(() => vi.clearAllMocks())
+beforeEach(() => {
+  vi.clearAllMocks()
+  currency.code = 'USD'
+})
 
 // A rejection a failed test queued but never used mustn't reach the next one.
 afterEach(dropQueuedOnces(createMutateAsync, updateMutateAsync))
@@ -216,5 +221,32 @@ describe('TaxRecordForm: a rejected save', () => {
       if (got !== 'field') wrong.push(`${name}: ${got}`)
     }
     expect(wrong).toEqual([])
+  })
+})
+
+describe("TaxRecordForm: money the app writes shows the currency's decimals", () => {
+  const stored = (amount: string): TaxRecord => ({
+    id: 6, date: '2026-01-10', tax_type: 'registration', amount, renewal_date: '2027-01-10', notes: 'y',
+  }) as unknown as TaxRecord
+
+  const untouchedUpdate = async (): Promise<Record<string, unknown>> => {
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'common:update' }))
+    await waitFor(() => expect(updateMutateAsync).toHaveBeenCalledTimes(1))
+    return updateMutateAsync.mock.calls[0][0]
+  }
+
+  it('an edit shows the stored amount with its cents, and the untouched Update sends 50', async () => {
+    render(<TaxRecordForm vin="V1" record={stored('50.00')} onClose={vi.fn()} onSuccess={vi.fn()} />)
+    expect(screen.getByLabelText('common:amount *')).toHaveValue('50.00')
+    expect(await untouchedUpdate()).toMatchObject({ amount: 50 })
+  })
+
+  it('yen: a stored amount of 5000 shows no cents, and the untouched Update sends 5000', async () => {
+    // Guard: main shows 5000 too, but a box stuck at 2 places doesn't.
+    currency.code = 'JPY'
+    render(<TaxRecordForm vin="V1" record={stored('5000')} onClose={vi.fn()} onSuccess={vi.fn()} />)
+    expect(screen.getByLabelText('common:amount *')).toHaveValue('5000')
+    expect(await untouchedUpdate()).toMatchObject({ amount: 5000 })
   })
 })

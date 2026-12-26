@@ -14,6 +14,7 @@ import { applyServerErrors } from '../utils/apiFormErrors'
 import { actionErrorMessage } from '../utils/httpErrorHandler'
 import { useResolvedCountry } from '../hooks/useResolvedCountry'
 import { useCountryProfile } from '../hooks/queries/useCountryProfile'
+import { useCurrencyDigits } from '../hooks/useCurrencyDigits'
 import api from '../services/api'
 
 interface TaxRecordFormProps {
@@ -29,6 +30,7 @@ export default function TaxRecordForm({ vin, record, onClose, onSuccess }: TaxRe
   const [error, setError] = useState<string | null>(null)
   const createMutation = useCreateTaxRecord(vin)
   const updateMutation = useUpdateTaxRecord(vin)
+  const moneyDigits = useCurrencyDigits()
   // #211 — the country whose tax types come first, with their national
   // names: the vehicle's registration country, then the person's, then the
   // instance's. No country, or a country without a profile: the plain list.
@@ -160,7 +162,7 @@ export default function TaxRecordForm({ vin, record, onClose, onSuccess }: TaxRe
             <Field id="amount" label={t('common:amount')} required error={errors.amount}>
               <CurrencyInput
                 id="amount"
-                {...registerDecimal(register, 'amount')}
+                {...registerDecimal(register, 'amount', { minFractionDigits: moneyDigits })}
                 placeholder="85.50"
                 invalid={!!errors.amount}
                 disabled={isSubmitting}

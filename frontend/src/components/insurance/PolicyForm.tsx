@@ -48,6 +48,7 @@ import { formatDateForInput } from '../../utils/dateUtils'
 import { formatCurrency } from '../../utils/formatUtils'
 import { readNumber } from '../../utils/decimalSafe'
 import { useCurrencyPreference } from '../../hooks/useCurrencyPreference'
+import { useCurrencyDigits } from '../../hooks/useCurrencyDigits'
 import { applyServerErrors } from '../../utils/apiFormErrors'
 import { actionErrorMessage } from '../../utils/httpErrorHandler'
 
@@ -92,6 +93,7 @@ export default function PolicyForm({ mode, policy, initialVin, onClose, onSucces
   const replaceMutation = useReplaceInsurancePolicy()
   const { data: garage = [] } = useQuickEntryVehicles()
   const { currencyCode, locale } = useCurrencyPreference()
+  const moneyDigits = useCurrencyDigits()
   // #211 — the country's formulas and coverages come first, and its
   // no-claims scheme names the bonus-malus field.
   const insuranceProfile = useInsuranceProfile()
@@ -475,7 +477,7 @@ export default function PolicyForm({ mode, policy, initialVin, onClose, onSucces
             >
               <NumberInput
                 id="premium_amount"
-                {...registerDecimal(register, 'premium_amount')}
+                {...registerDecimal(register, 'premium_amount', { minFractionDigits: moneyDigits })}
                 placeholder={t('insuranceForm.premiumAmountPlaceholder')}
                 invalid={!!errors.premium_amount}
                 disabled={isSubmitting}
@@ -596,7 +598,7 @@ export default function PolicyForm({ mode, policy, initialVin, onClose, onSucces
                             >
                               <NumberInput
                                 id={`vehicle-${index}-share`}
-                                {...registerDecimal(register, `vehicles.${index}.premium_share`)}
+                                {...registerDecimal(register, `vehicles.${index}.premium_share`, { minFractionDigits: moneyDigits })}
                                 placeholder={
                                   evenSplit == null
                                     ? t('insurance.evenSplitUnknown')
@@ -615,7 +617,7 @@ export default function PolicyForm({ mode, policy, initialVin, onClose, onSucces
                             >
                               <NumberInput
                                 id={`vehicle-${index}-deductible`}
-                                {...registerDecimal(register, `vehicles.${index}.deductible`)}
+                                {...registerDecimal(register, `vehicles.${index}.deductible`, { minFractionDigits: moneyDigits })}
                                 placeholder={t('insuranceForm.deductiblePlaceholder')}
                                 invalid={!!rowErrors?.deductible}
                                 disabled={rowDisabled}

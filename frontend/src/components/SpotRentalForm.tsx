@@ -17,6 +17,7 @@ import { formatDateForInput } from '../utils/dateUtils'
 import { applyServerErrors } from '../utils/apiFormErrors'
 import { actionErrorMessage } from '../utils/httpErrorHandler'
 import { useOnUserEdit } from '../hooks/useOnUserEdit'
+import { useCurrencyDigits } from '../hooks/useCurrencyDigits'
 
 type RateType = 'nightly' | 'weekly' | 'monthly'
 
@@ -91,6 +92,7 @@ export default function SpotRentalForm({ vin, rental, onClose, onSuccess }: Spot
   const [error, setError] = useState<string | null>(null)
   const createMutation = useCreateSpotRental(vin)
   const updateMutation = useUpdateSpotRental(vin)
+  const moneyDigits = useCurrencyDigits()
   const [selectedAddressEntry, setSelectedAddressEntry] = useState<AddressBookEntry | null>(null)
   // From a create that landed until the form closes. The rental exists, so a
   // second submit in that window would make a duplicate. The ref answers a
@@ -350,7 +352,7 @@ export default function SpotRentalForm({ vin, rental, onClose, onSuccess }: Spot
             >
               <CurrencyInput
                 id="rate_amount"
-                {...registerDecimal(register, rateType === 'nightly' ? 'nightly_rate' : rateType === 'weekly' ? 'weekly_rate' : 'monthly_rate')}
+                {...registerDecimal(register, rateType === 'nightly' ? 'nightly_rate' : rateType === 'weekly' ? 'weekly_rate' : 'monthly_rate', { minFractionDigits: moneyDigits })}
                 placeholder={rateType === 'nightly' ? '45.00' : rateType === 'weekly' ? '280.00' : '950.00'}
                 invalid={
                   !!(
@@ -368,7 +370,7 @@ export default function SpotRentalForm({ vin, rental, onClose, onSuccess }: Spot
             <Field id="electric" label={t('spotRental.electric')} error={errors.electric}>
               <CurrencyInput
                 id="electric"
-                {...registerDecimal(register, 'electric')}
+                {...registerDecimal(register, 'electric', { minFractionDigits: moneyDigits })}
                 placeholder="50.00"
                 invalid={!!errors.electric}
                 disabled={isSubmitting}
@@ -378,7 +380,7 @@ export default function SpotRentalForm({ vin, rental, onClose, onSuccess }: Spot
             <Field id="water" label={t('spotRental.water')} error={errors.water}>
               <CurrencyInput
                 id="water"
-                {...registerDecimal(register, 'water')}
+                {...registerDecimal(register, 'water', { minFractionDigits: moneyDigits })}
                 placeholder="30.00"
                 invalid={!!errors.water}
                 disabled={isSubmitting}
@@ -388,7 +390,7 @@ export default function SpotRentalForm({ vin, rental, onClose, onSuccess }: Spot
             <Field id="waste" label={t('spotRental.waste')} error={errors.waste}>
               <CurrencyInput
                 id="waste"
-                {...registerDecimal(register, 'waste')}
+                {...registerDecimal(register, 'waste', { minFractionDigits: moneyDigits })}
                 placeholder="20.00"
                 invalid={!!errors.waste}
                 disabled={isSubmitting}
@@ -399,7 +401,7 @@ export default function SpotRentalForm({ vin, rental, onClose, onSuccess }: Spot
           <Field id="total_cost" label={t('common:totalCost')} hint={t('spotRental.autoCalculatedHint')} error={errors.total_cost}>
             <CurrencyInput
               id="total_cost"
-              {...registerDecimal(register, 'total_cost')}
+              {...registerDecimal(register, 'total_cost', { minFractionDigits: moneyDigits })}
               placeholder={t('spotRentalForm.autoCalculatedPlaceholder')}
               readOnly
             />
