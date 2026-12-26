@@ -13,7 +13,7 @@ from datetime import date as date_type
 from datetime import time
 from decimal import Decimal
 from itertools import accumulate
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import HTTPException
 from sqlalchemy import ColumnElement, and_, delete, func, or_, select
@@ -36,13 +36,19 @@ from app.schemas.fuel import (
 from app.services.attachment_cleanup import purge_record_attachments, remove_attachment_files
 from app.services.attachment_counts import attachment_counts
 from app.services.fuel_lines import (
+    INCOMPATIBLE_FIELDS,
     FuelLinesError,
+    LineUpdate,
     LineValues,
     build_lines,
     check_compatible,
+    conflict_error,
     derive_parent,
+    derived_conflicts,
     require_flex,
+    resolve_line_update,
     settle_lines,
+    stored_line_values,
 )
 from app.services.vehicle_lock import lock_vehicle_after_users, lock_vehicle_for_write
 from app.utils.def_sync import (
@@ -865,6 +871,52 @@ class FuelRecordService:
             raise HTTPException(status_code=404, detail="Vehicle not found")
         return vehicle
 
+    @staticmethod
+    def _settle_line_update(
+        record: FuelRecord,
+        record_data: FuelRecordUpdate,
+        update_data: dict[str, Any],
+        vehicle: Vehicle,
+    ) -> LineUpdate:
+        """Which of R9's cases an edit is, with the fill-up's own fields made to match.
+
+        Every line check runs here, before anything is written, so a refused edit
+        leaves the record and its lines as they were. Set and Keep put the lines'
+        totals in `update_data`; Collapse takes them from the request.
+        """
+        stored = stored_line_values(record.lines)
+        try:
+            line_update = resolve_line_update(
+                stored, record_data.lines, "lines" in record_data.model_fields_set
+            )
+            rebate = update_data.get("rebate", record.rebate)
+            if line_update.kind == "set":
+                require_flex(vehicle.fuel_type, vehicle.fuel_type_secondary)
+                # All nine from the lines, over whatever was sent. A form total in
+                # gallons can't be compared (F3-1).
+                update_data.update(derive_parent(line_update.lines, rebate).as_columns())
+            elif line_update.kind == "keep":
+                derived = derive_parent(stored, rebate)
+                conflicts = derived_conflicts(update_data, derived)
+                if conflicts:
+                    raise conflict_error(conflicts[0])
+                # Worked out again, so a rebate edit moves the cost.
+                update_data.update(derived.as_columns())
+            elif line_update.kind == "collapse":
+                # The stored e85 only labelled the blend. Kept, it would price the
+                # fuel that's left into the station's E85 average (F4-2).
+                update_data.setdefault("fuel_type_used", None)
+            if line_update.kind in ("set", "keep"):
+                check_compatible(
+                    {
+                        name: update_data.get(name, getattr(record, name))
+                        for name in INCOMPATIBLE_FIELDS
+                    }
+                )
+        except FuelLinesError as e:
+            raise HTTPException(status_code=422, detail=str(e))
+        return line_update
+
     async def _reload_with_lines(self, record_id: int) -> FuelRecord:
         """The record as committed with its lines loaded, on the instance the session holds."""
         result = await self.db.execute(
@@ -1237,6 +1289,9 @@ class FuelRecordService:
             old_hours = (record.date, record.engine_hours)
 
             update_data = record_data.model_dump(exclude_unset=True)
+            # The lines are rows of their own, written after the field loop. Left
+            # in, the loop would set dicts on the relationship (F4-3).
+            update_data.pop("lines", None)
             # Only a changed driver is checked, so a fill-up keeps its driver
             # through an unrelated edit (S13).
             if (
@@ -1244,12 +1299,14 @@ class FuelRecordService:
                 and update_data["driver_user_id"] != record.driver_user_id
             ):
                 await self._ensure_driver_exists(update_data["driver_user_id"])
+            line_update = self._settle_line_update(record, record_data, update_data, vehicle)
             # An edit can't leave a fill-up create would refuse, e.g. an emptied
             # propane refill that no list shows any more. Only an edit that
             # CHANGES one of the rule's fields is held to it: the forms send them
             # all on every save, and a webhook or pre-rule fill-up that already
-            # falls short must still take a station or notes edit.
-            changes_the_rule = any(
+            # falls short must still take a station or notes edit. New lines or
+            # none at all make it a new fill-up as far as the rule goes (R9).
+            changes_the_rule = line_update.kind in ("set", "collapse") or any(
                 update_data[field] != getattr(record, field)
                 for field in READING_AND_AMOUNT_FIELDS & record_data.model_fields_set
             )
@@ -1336,6 +1393,14 @@ class FuelRecordService:
                 record.octane_scale = None
 
             # ---- Single outer transaction begins ----
+            # The old lines go in a flush of their own first, or the new ones'
+            # positions meet the unique index (R10).
+            if line_update.kind == "set":
+                record.lines.clear()
+                await self.db.flush()
+                record.lines.extend(build_lines(line_update.lines))
+            elif line_update.kind == "collapse":
+                record.lines.clear()
             await self.db.flush()  # apply field changes inside the same tx
 
             # Only an edit that moves a reading touches the reading rows. A note or the

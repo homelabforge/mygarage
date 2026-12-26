@@ -12428,6 +12428,7 @@ export interface components {
          *       "is_full_tank": true,
          *       "is_hauling": false,
          *       "l_per_100km": "7.24",
+         *       "lines": [],
          *       "liters": "39.747",
          *       "missed_fillup": false,
          *       "odometer_km": 72420.33,
@@ -12741,6 +12742,11 @@ export interface components {
              * @description Energy amount in kilowatt-hours
              */
             kwh?: number | string | null;
+            /**
+             * Lines
+             * @description Replace the fuels: a different list replaces them, the same list or none keeps them, [] or null turns the fill-up back into a single fuel.
+             */
+            lines?: components["schemas"]["FuelLineIn"][] | null;
             /**
              * Liters
              * @description Fuel amount in liters

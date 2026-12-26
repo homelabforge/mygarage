@@ -822,6 +822,13 @@ class FuelRecordUpdate(BaseModel):
     obc_l_per_100km: Decimal | None = Field(default=None, ge=0, le=Decimal("999.9999"))
     obc_avg_speed_kmh: Decimal | None = Field(default=None, ge=0, le=9999.9)
     obc_trip_duration_s: int | None = Field(default=None, ge=0, le=OBC_TRIP_DURATION_MAX_S)
+    lines: list[FuelLineIn] | None = Field(
+        default=None,
+        description=(
+            "Replace the fuels: a different list replaces them, the same list or none "
+            "keeps them, [] or null turns the fill-up back into a single fuel."
+        ),
+    )
 
     # NOT NULL columns: omitted keeps the stored value, null is a 422.
     _no_null = reject_null("date", "is_full_tank", "is_hauling", "missed_fillup")
@@ -1058,6 +1065,7 @@ class FuelRecordResponse(FuelRecordBase):
                     "notes": None,
                     "created_at": "2025-01-15T14:30:00",
                     "l_per_100km": "7.24",
+                    "lines": [],
                 }
             ]
         },

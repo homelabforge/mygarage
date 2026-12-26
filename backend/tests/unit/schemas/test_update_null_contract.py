@@ -139,6 +139,7 @@ REGISTRY: dict[type[BaseModel], Entry] = {
         unmapped={
             "def_fill_level": "creates a DEF observation row",
             "one_time_visit": "form flag, keeps the station out of the address book",
+            "lines": "FuelRecordLine child rows; [] or null collapses them (R9)",
         },
     ),
     HoursRecordUpdate: Entry(HoursRecord),

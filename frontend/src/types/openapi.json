@@ -9700,6 +9700,7 @@
             "is_full_tank": true,
             "is_hauling": false,
             "l_per_100km": "7.24",
+            "lines": [],
             "liters": "39.747",
             "missed_fillup": false,
             "odometer_km": 72420.33,
@@ -10445,6 +10446,21 @@
             ],
             "description": "Energy amount in kilowatt-hours",
             "title": "Kwh"
+          },
+          "lines": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/FuelLineIn"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Replace the fuels: a different list replaces them, the same list or none keeps them, [] or null turns the fill-up back into a single fuel.",
+            "title": "Lines"
           },
           "liters": {
             "anyOf": [
