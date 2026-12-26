@@ -599,7 +599,7 @@ describe('FuelRecordForm — edit round-trip', () => {
     render(<FuelRecordForm {...DEFAULT_PROPS} record={RECEIPT as never} />)
     await waitFor(() => expect(mockedApiGet).toHaveBeenCalled())
     fireEvent.change(document.getElementById('liters') as HTMLInputElement, { target: { value: '20' } })
-    await waitFor(() => expect((document.getElementById('cost') as HTMLInputElement).value).toBe('30'))
+    await waitFor(() => expect((document.getElementById('cost') as HTMLInputElement).value).toBe('30.00'))
   })
 })
 

@@ -105,7 +105,7 @@ describe('FuelRecordForm: the station price on a range-extender', () => {
     render(<FuelRecordForm vin={VIN} onClose={vi.fn()} onSuccess={vi.fn()} record={stored as never} />)
     await waitFor(() => expect(document.getElementById('kwh')).not.toBeNull())
     fireEvent.click(await screen.findByRole('button', { name: 'fuel.pricesUseThisPrice' }))
-    expect(document.getElementById('price_per_unit')).toHaveValue('1,8')
+    expect(document.getElementById('price_per_unit')).toHaveValue('1,800')
     fireEvent.submit(drawerForm())
 
     await waitFor(() => expect(mockedApiPut).toHaveBeenCalled())

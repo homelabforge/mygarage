@@ -26,6 +26,7 @@ import type { FuelLineIn, FuelLineOut } from '../types/fuel'
 import type { UnitSet } from '../types/units'
 import {
   canonicalFromPriceField,
+  priceBoxDigits,
   priceFieldDecimals,
   readNumber,
   seedPriceField,
@@ -36,6 +37,7 @@ import { canonicalFromUnitField, seedUnitField, type QuantityFormat, type UnitFi
 import { lineGross, netFromGross, pricePerLitre, pumpTotal, sumCents, sumLitres } from '../utils/fuelLineMoney'
 import { scaled } from '../utils/exactDecimal'
 import { useCurrencyPreference } from '../hooks/useCurrencyPreference'
+import { useCurrencyDigits } from '../hooks/useCurrencyDigits'
 import { useOnUserEdit } from '../hooks/useOnUserEdit'
 import CurrencyInput from './common/CurrencyInput'
 import { Button, Field, IconButton, NumberInput, Select, registerDecimal } from './ui'
@@ -326,6 +328,7 @@ export default function FuelLinesEditor({
 }: FuelLinesEditorProps) {
   const { t } = useTranslation('forms')
   const { formatCurrency } = useCurrencyPreference()
+  const moneyDigits = useCurrencyDigits()
   const [askingFuel, setAskingFuel] = useState(false)
   const { lines: live, rebate } = useLiveSummary(subscribe, getValues)
   const priceLabel = `${t('fuel.pricePer')} ${volumeUnit}`
@@ -484,7 +487,7 @@ export default function FuelLinesEditor({
               <Field id={id('price_per_unit')} label={priceLabel} error={rowErrors?.price_per_unit}>
                 <CurrencyInput
                   id={id('price_per_unit')}
-                  {...registerDecimal(register, `lines.${index}.price_per_unit`)}
+                  {...registerDecimal(register, `lines.${index}.price_per_unit`, { minFractionDigits: priceBoxDigits('per_volume', moneyDigits) })}
                   invalid={!!rowErrors?.price_per_unit}
                   readOnly={!editable}
                   disabled={disabled}
@@ -493,7 +496,7 @@ export default function FuelLinesEditor({
               <Field id={id('cost')} label={t('common:totalCost')} error={rowErrors?.cost}>
                 <CurrencyInput
                   id={id('cost')}
-                  {...registerDecimal(register, `lines.${index}.cost`)}
+                  {...registerDecimal(register, `lines.${index}.cost`, { minFractionDigits: moneyDigits })}
                   invalid={!!rowErrors?.cost}
                   readOnly={!editable}
                   disabled={disabled}
