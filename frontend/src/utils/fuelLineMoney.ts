@@ -42,6 +42,11 @@ export function netFromGross(gross: Amount, rebate: Amount | null | undefined): 
   return cents > 0n ? Number(cents) / 100 : 0
 }
 
+/** Whether the rebate is more than the gross, in cents with the rebate half up, as the server settles it. */
+export function rebateOverGross(gross: Amount, rebate: Amount): boolean {
+  return scaled(rebate, CENT_PLACES) > scaled(gross, CENT_PLACES)
+}
+
 /**
  * A line's gross: its total, or the pump's when only the volume and price are in.
  * Takes the form's values, so a box that failed its own check counts as empty.

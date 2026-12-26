@@ -221,6 +221,29 @@ def test_a_line_sent_with_the_total_the_form_showed_stores_that_cent() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("rebate", "cost"),
+    [("72.004", "0.00"), ("72.005", None)],
+)
+def test_a_rebate_is_compared_with_the_gross_in_cents_half_up(
+    rebate: str, cost: str | None
+) -> None:
+    """C-M2: 72.004 rounds to the 72.00 the fuels cost, 72.005 to a cent over.
+
+    Regression guard for the form's own check, which now rounds the same way.
+    """
+    lines = [
+        _in("gasoline", "40.000", price_per_unit="1.5"),
+        _in("e85", "10.000", price_per_unit="1.2"),
+    ]
+    if cost is None:
+        assert (
+            str(_refused(lines, Decimal(rebate))) == "The rebate can't be more than the fuels cost"
+        )
+    else:
+        assert str(derive_parent(settle_lines(lines), Decimal(rebate)).cost) == cost
+
+
 def test_a_rebate_past_the_fuels_cost_is_refused() -> None:
     error = _refused(E85_AND_GAS, Decimal("60.01"))
     assert str(error) == "The rebate can't be more than the fuels cost"

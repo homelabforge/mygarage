@@ -2081,3 +2081,48 @@ describe('C-M1. a stored line the form reads as 0 or can not name', () => {
     expect(mockedApiPut).not.toHaveBeenCalled()
   })
 })
+
+describe('C-M2. the rebate check rounds the rebate to cents, as the server does', () => {
+  const REBATE_ERROR = "The rebate can't be more than the fuels cost"
+
+  it('72.004 against the 72.00 the fuels cost is let through', async () => {
+    render(<FuelRecordForm {...PROPS} record={grossAndNet()} />)
+    await editLoaded()
+    type(field('rebate'), '72.004')
+
+    const body = await submitAndPut()
+    expect(body.rebate).toBe(72.004)
+    expect(screen.queryByText(REBATE_ERROR)).not.toBeInTheDocument()
+  })
+
+  // Regression guard: a cent over was refused before too. Killed by a check that rounds the rebate down.
+  it('72.005 is a cent over and refused', async () => {
+    render(<FuelRecordForm {...PROPS} record={grossAndNet()} />)
+    await editLoaded()
+    type(field('rebate'), '72.005')
+    fireEvent.submit(drawerForm())
+    expect(await screen.findByText(REBATE_ERROR)).toBeInTheDocument()
+    expect(mockedApiPut).not.toHaveBeenCalled()
+  })
+})
+
+describe('C-H4 (Codex check 3). the automatic line total cleared outright', () => {
+  it('US gallons: 4.5 gal at 3.019 with the total cleared sends the 13.59 the summary shows, and a rebate of all of it', async () => {
+    unitState.units = IMPERIAL_UNITS
+    render(<FuelRecordForm {...PROPS} />)
+    await created()
+    type(field('odometer_km'), '1000')
+    await addFuel()
+    fillLine(0, 'gasoline', '4.5', '3.019')
+    await waitFor(() => expect(line(0, 'cost')?.value).toBe('13.59'))
+    type(line(0, 'cost'), '')
+    fillLine(1, 'e85', '1', '0')
+    await waitFor(() => expect(summary('total')).toBe('$13.59'))
+    type(field('rebate'), '13.59')
+    await waitFor(() => expect(summary('total')).toBe('$0.00'))
+
+    const body = await submitAndPost()
+    expect((body.lines as Array<Record<string, unknown>>).map((l) => l.cost)).toEqual([13.59, 0])
+    expect(body.rebate).toBe(13.59)
+  })
+})

@@ -17,7 +17,7 @@ import {
   UNIT_PRICE_MAX,
 } from './shared'
 import { priceOverCanonicalMax } from '@/utils/decimalSafe'
-import { lineGross, sumCents } from '@/utils/fuelLineMoney'
+import { lineGross, rebateOverGross, sumCents } from '@/utils/fuelLineMoney'
 import {
   FUEL_GRADE_VALUES,
   FUEL_TYPE_VALUES,
@@ -129,7 +129,7 @@ const checkFuelLines = (
       issue('price_per_unit', 'common:validation.price.tooLarge')
     }
   })
-  if (typeof rebate === 'number' && rebate > sumCents(gross)) {
+  if (typeof rebate === 'number' && rebateOverGross(sumCents(gross), rebate)) {
     ctx.addIssue({ code: 'custom', path: ['rebate'], message: t('common:validation.fuel.rebateOverFuels') })
   }
 }

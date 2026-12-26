@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { grossFromNet, lineGross, netFromGross, pricePerLitre, pumpTotal, sumCents, sumLitres } from '../fuelLineMoney'
+import { grossFromNet, lineGross, netFromGross, pricePerLitre, pumpTotal, rebateOverGross, sumCents, sumLitres } from '../fuelLineMoney'
 
 // R29's anchors: every line and summary amount is worked in exact decimals, half up like the server.
 describe('fuelLineMoney', () => {
@@ -66,5 +66,16 @@ describe('fuelLineMoney', () => {
 
   it('no litres means no price', () => {
     expect(pricePerLitre(10, 0)).toBeUndefined()
+  })
+})
+
+// C-M2: the server rounds the rebate half up to cents before it takes it off the gross.
+describe('rebateOverGross', () => {
+  it('compares in cents, the rebate half up, as the server settles it', () => {
+    expect(rebateOverGross(72, 72.004)).toBe(false)
+    expect(rebateOverGross(72, 72.005)).toBe(true)
+    expect(rebateOverGross(72, 72)).toBe(false)
+    expect(rebateOverGross(72, 72.01)).toBe(true)
+    expect(rebateOverGross('13.59', '13.59')).toBe(false)
   })
 })
