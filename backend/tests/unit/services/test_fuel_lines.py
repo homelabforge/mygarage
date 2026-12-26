@@ -200,6 +200,27 @@ def test_a_rebate_comes_off_the_parent_once(rebate: str, cost: str) -> None:
     assert [str(v.cost) for v in settled] == ["30.00", "30.00"]
 
 
+def test_a_line_sent_with_the_total_the_form_showed_stores_that_cent() -> None:
+    """C-H4: 4.5 US gal at 3.019 shows 13.59 on the form, which sends it as the line's total.
+
+    Regression guard: the server already keeps a sent total. Left out, the total
+    is 17.034 L at the 0.7975 the price rounds to, 13.58, so a rebate equal to
+    what the form showed is a cent over the fuels and refused.
+    """
+    shown = _in("gasoline", "17.034", price_per_unit="0.797535426069", cost="13.59")
+    free = _in("e85", "3.785", price_per_unit="0", cost="0")
+    parent = derive_parent(settle_lines([shown, free]), Decimal("13.59"))
+    assert (str(parent.cost), [str(v.cost) for v in settle_lines([shown, free])]) == (
+        "0.00",
+        ["13.59", "0.00"],
+    )
+    worked_out = _in("gasoline", "17.034", price_per_unit="0.797535426069")
+    assert str(settle_lines([worked_out, free])[0].cost) == "13.58"
+    assert str(_refused([worked_out, free], Decimal("13.59"))) == (
+        "The rebate can't be more than the fuels cost"
+    )
+
+
 def test_a_rebate_past_the_fuels_cost_is_refused() -> None:
     error = _refused(E85_AND_GAS, Decimal("60.01"))
     assert str(error) == "The rebate can't be more than the fuels cost"

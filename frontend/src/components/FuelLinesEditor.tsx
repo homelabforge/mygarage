@@ -179,19 +179,21 @@ export function useFuelLines({ control, subscribe, setValue, seeded, units, volu
     setPending([])
   }, [fields, known, pending, origins])
 
-  // Lines whose total the user typed this session, which then stays put.
+  // Lines whose total the user typed this session, which then stays put. Clearing it hands the
+  // line back to the auto total.
   const typedTotals = useRef(new Set<string>())
   useOnUserEdit(subscribe, LINE_AMOUNTS, (values, name) => {
     const [, at, box] = name.split('.')
     const index = Number(at)
     const id = fields[index]?.id
     if (id === undefined) return
+    const line = values.lines?.[index]
     if (box === 'cost') {
-      typedTotals.current.add(id)
+      if (readNumber(line?.cost) === undefined) typedTotals.current.delete(id)
+      else typedTotals.current.add(id)
       return
     }
     if (typedTotals.current.has(id)) return
-    const line = values.lines?.[index]
     const litres = readNumber(line?.liters)
     const price = readNumber(line?.price_per_unit)
     if (litres === undefined || price === undefined) return
@@ -214,7 +216,9 @@ export function useFuelLines({ control, subscribe, setValue, seeded, units, volu
         ethanol_pct: line.ethanol_pct ?? null,
         liters: toLitersWirePrecision(canonicalFromUnitField(readNumber(line.liters), origins[index].liters, volume)) as number,
         price_per_unit: canonicalFromPriceField(readNumber(line.price_per_unit), origins[index].price, units, 'per_volume'),
-        cost: line.cost ?? null,
+        // A line with no total goes out at the one the summary shows, not left to the server's
+        // canonical litres times a 4dp price, which can land a cent off.
+        cost: lineGross(line) ?? null,
       })),
   }
 }

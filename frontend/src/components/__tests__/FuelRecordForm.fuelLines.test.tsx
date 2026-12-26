@@ -1718,3 +1718,60 @@ describe('C-H3. "Not sure" on a car that shows the fuel box', () => {
     expect(body.fuel_type_used).toBeNull()
   })
 })
+
+describe('C-H4. a line with no total goes out at the total the form shows', () => {
+  // 4.5 US gal at 3.019 is 13.5855, so 13.59. Left to the server it's 17.034 L at 0.7975 a litre, 13.58.
+  it('a stored fill with a price and no total, promoted in US gallons, sends fuel 1 at the 13.59 the summary shows', async () => {
+    unitState.units = IMPERIAL_UNITS
+    render(<FuelRecordForm {...PROPS} record={record({ liters: '17.034', price_per_unit: '0.7975', cost: null })} />)
+    await editLoaded()
+    await addFuel()
+    expect(line(0, 'liters')?.value).toBe('4.5')
+    expect(line(0, 'price_per_unit')?.value).toBe('3.019')
+    expect(line(0, 'cost')?.value).toBe('')
+    fillLine(1, 'e85', '1', '0')
+    await waitFor(() => expect(line(1, 'cost')?.value).toBe('0'))
+    expect(summary('total')).toBe('$13.59')
+
+    const body = await submitAndPut()
+    expect((body.lines as Array<Record<string, unknown>>).map((l) => l.cost)).toEqual([13.59, 0])
+  })
+
+  it('a typed line total, cleared, sends the total the summary shows, and a rebate of all of it is let through', async () => {
+    unitState.units = IMPERIAL_UNITS
+    render(<FuelRecordForm {...PROPS} />)
+    await created()
+    type(field('odometer_km'), '1000')
+    await addFuel()
+    fillLine(0, 'gasoline', '4.5', '3.019')
+    await waitFor(() => expect(line(0, 'cost')?.value).toBe('13.59'))
+    type(line(0, 'cost'), '20')
+    type(line(0, 'cost'), '')
+    fillLine(1, 'e85', '1', '0')
+    await waitFor(() => expect(summary('total')).toBe('$13.59'))
+    type(field('rebate'), '13.59')
+    await waitFor(() => expect(summary('total')).toBe('$0.00'))
+
+    // The server takes the line totals as sent: 13.59 less 13.59 is 0, which it keeps.
+    const body = await submitAndPost()
+    expect((body.lines as Array<Record<string, unknown>>).map((l) => l.cost)).toEqual([13.59, 0])
+    expect(body.rebate).toBe(13.59)
+  })
+
+  it("a cleared line total isn't typed any more, so the next price edit totals the line again", async () => {
+    render(<FuelRecordForm {...PROPS} />)
+    await created()
+    await addFuel()
+    fillLine(0, 'gasoline', '10', '1')
+    await waitFor(() => expect(line(0, 'cost')?.value).toBe('10'))
+    type(line(0, 'cost'), '12')
+    type(line(0, 'price_per_unit'), '1.1')
+    expect(line(0, 'cost')?.value).toBe('12')
+
+    type(line(0, 'cost'), '')
+    type(line(0, 'price_per_unit'), '1.2')
+    await waitFor(() => expect(line(0, 'cost')?.value).toBe('12'))
+    type(line(0, 'price_per_unit'), '1.3')
+    await waitFor(() => expect(line(0, 'cost')?.value).toBe('13'))
+  })
+})
