@@ -17,6 +17,16 @@ import pytest
 from app.services import llm_client
 
 
+def _sockaddr(address: str) -> tuple[Any, ...]:
+    """What ``getaddrinfo`` hands back for ``address``: IPv4 as ``(host, port)``,
+    IPv6 as ``(host, port, flowinfo, scope_id)`` with the scope out of the host
+    (``fe80::1%2`` comes back as ``("fe80::1", 0, 0, 2)``)."""
+    if ":" not in address:
+        return (address, 0)
+    host, _, scope = address.partition("%")
+    return (host, 0, 0, int(scope or 0))
+
+
 def _infos(*addresses: str) -> list[tuple[Any, ...]]:
     return [
         (
@@ -24,7 +34,7 @@ def _infos(*addresses: str) -> list[tuple[Any, ...]]:
             socket.SOCK_STREAM,
             6,
             "",
-            (address, 0),
+            _sockaddr(address),
         )
         for address in addresses
     ]

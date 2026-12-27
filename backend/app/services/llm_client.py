@@ -305,24 +305,25 @@ async def _endpoint(
     """The base URL to call (trailing slash trimmed), the request headers, and
     whether the send must be pinned to checked local addresses.
 
-    The key is read BEFORE the URL. Two SQLite reads aren't a snapshot, so a
-    save can land between them; read this way round, a key newer than the
-    URL check comes with a URL that changed too, and the compare below
-    catches it. With an ``endpoint``, a setting that no longer matches it is
-    checked as if new (a yes doesn't carry over): local goes pinned there,
-    anything else is the 409 for it. Without one (Ask My Garage, receipts,
-    the connection test) it's the setting as is."""
+    The URL and the key come from one statement, so one snapshot: a save
+    lands wholly before it or wholly after it, and a key always goes with the
+    URL it was saved with. With an ``endpoint``, a URL that no longer matches
+    it is checked as if new (a yes doesn't carry over): local goes pinned
+    there, anything else is the 409 for it. Without one (Ask My Garage,
+    receipts, the connection test) it's the setting as is."""
+    rows = await SettingsService.read_together(db, LLM_BASE_URL_SETTING, LLM_API_KEY_SETTING)
+    url_row = rows.get(LLM_BASE_URL_SETTING)
+    base_url = ((url_row.value if url_row is not None else None) or DEFAULT_BASE_URL).rstrip("/")
     try:
         # Optional: a blank key calls without auth, so an unreadable one must stop
         # here rather than read as blank (R1-M1).
-        api_key = await SettingsService.get_secret(db, LLM_API_KEY_SETTING) or ""
+        api_key = SettingsService.secret_of(rows.get(LLM_API_KEY_SETTING)) or ""
     except SecretUnreadableError as err:
         logger.error("LLM call refused: the stored %s can't be decrypted", err.key)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=reenter_message("LLM API key"),
         ) from err
-    base_url = await _base_url(db)
     local_only = False
     if endpoint is not None:
         local_only = endpoint.local_only
@@ -356,6 +357,23 @@ def _out_of_time(err: Exception, *, cap: float, own_cap: float, left: float) -> 
     return ReadTimedOutError("The model didn't answer inside the read's budget")
 
 
+def _refused_at_send(base_url: str) -> HTTPException:
+    """The send-time 409. The cache hears it too, so the next read is asked
+    up front instead of after its OCR."""
+    _locality_cache.put(base_url, False)
+    return _consent_required(base_url)
+
+
+def _connect_host(sockaddr: tuple[Any, ...]) -> str:
+    """A resolver answer as a host to connect to. A nonzero IPv6 scope stays
+    on as ``%scope``, the way AnyIO keeps it: ``fe80::`` without its
+    interface goes nowhere."""
+    host = str(sockaddr[0])
+    if len(sockaddr) == 4 and sockaddr[3]:
+        return f"{host.split('%', 1)[0]}%{sockaddr[3]}"
+    return host
+
+
 async def _pinned_targets(base_url: str) -> list[PinnedTarget]:
     """Where a ``local_only`` send may connect, looked up now: one target per
     address, in the resolver's order.
@@ -371,11 +389,11 @@ async def _pinned_targets(base_url: str) -> list[PinnedTarget]:
         raise _endpoint_failed(err) from err
     if _is_address_literal(url.host):
         if not _is_local_address(url.host):
-            raise _consent_required(base_url)
+            raise _refused_at_send(base_url)
         return [PinnedTarget(url, {}, {})]
     name = url.raw_host.decode("ascii")
     if not name:
-        raise _consent_required(base_url)
+        raise _refused_at_send(base_url)
     left = read_budget.remaining()
     cap = RESOLVE_CAP_SECONDS if left is None else min(RESOLVE_CAP_SECONDS, left)
     timer = asyncio.timeout(cap)
@@ -393,13 +411,13 @@ async def _pinned_targets(base_url: str) -> list[PinnedTarget]:
         raise _endpoint_failed(err) from err
     except (OSError, UnicodeError) as err:
         raise _endpoint_failed(err) from err
-    addresses = list(dict.fromkeys(str(info[4][0]) for info in infos))
+    addresses = list(dict.fromkeys(_connect_host(info[4]) for info in infos))
     if not addresses:
         raise _endpoint_failed(OSError(f"{name} resolved to no address"))
     if not all(_is_local_address(address) for address in addresses):
         # Local when consent looked, not now: the page asks, so say why here.
         logger.warning("Didn't send to %s: it no longer resolves to household addresses only", name)
-        raise _consent_required(base_url)
+        raise _refused_at_send(base_url)
     # The name stays in Host (a reverse proxy routes on it) and in TLS, so
     # the certificate is still checked against it.
     headers = {"Host": url.netloc.decode("ascii")}
@@ -424,17 +442,19 @@ async def _post_pinned(
     deadline = loop.time() + connect
     last = len(targets) - 1
     for index, target in enumerate(targets):
-        left = deadline - loop.time()
+        now = loop.time()
+        allowance = deadline - now
+        if index != last:
+            allowance = min(PER_ADDRESS_CONNECT_SECONDS, allowance)
         try:
-            return await client.post(
-                target.url,
-                headers={**headers, **target.headers},
-                json=payload,
-                timeout=httpx.Timeout(
-                    cap,
-                    connect=left if index == last else min(PER_ADDRESS_CONNECT_SECONDS, left),
-                ),
-                extensions=target.extensions,
+            return await _post_to_address(
+                client,
+                target,
+                until=now + allowance,
+                allowance=allowance,
+                headers=headers,
+                payload=payload,
+                cap=cap,
             )
         except (httpx.ConnectError, httpx.ConnectTimeout) as err:
             if index == last or deadline <= loop.time():
@@ -445,6 +465,52 @@ async def _post_pinned(
                 type(err).__name__,
             )
     raise ValueError("_post_pinned needs at least one target")
+
+
+async def _post_to_address(
+    client: httpx.AsyncClient,
+    target: PinnedTarget,
+    *,
+    until: float,
+    allowance: float,
+    headers: dict[str, str],
+    payload: dict[str, Any],
+    cap: float,
+) -> httpx.Response:
+    """One address, connected by ``until`` (loop time) or ``httpx.ConnectTimeout``.
+
+    httpcore gives TCP and TLS the connect timeout each, so the deadline is
+    our own timer, TLS included. It's called off when the request starts
+    going out (httpcore's ``send_request_headers`` trace event); from then on
+    the whole call's timer covers the model, and a failure is the request's,
+    never a reason to try the next address.
+    """
+    attempt = asyncio.timeout_at(until)
+    sending = False
+
+    async def trace(event: str, _info: dict[str, Any]) -> None:
+        nonlocal sending
+        if event.endswith("send_request_headers.started"):
+            sending = True
+            if not attempt.expired():
+                attempt.reschedule(None)
+
+    try:
+        async with attempt:
+            return await client.post(
+                target.url,
+                headers={**headers, **target.headers},
+                json=payload,
+                timeout=httpx.Timeout(cap, connect=allowance),
+                extensions={**target.extensions, "trace": trace},
+            )
+    except TimeoutError as err:
+        if not attempt.expired():
+            raise
+        if sending:
+            # Ran out just as the request started out: it may have gone, so no retry.
+            raise httpx.WriteTimeout("The request ran out of time going out") from err
+        raise httpx.ConnectTimeout(f"{target.url.host} didn't connect in time") from err
 
 
 def _client(timeout: httpx.Timeout, *, pinned: bool) -> httpx.AsyncClient:

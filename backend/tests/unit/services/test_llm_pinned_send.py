@@ -12,17 +12,20 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import socket
 import ssl
 import threading
 import time
 from collections.abc import AsyncIterator, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
 import certifi
+import httpcore
 import httpx
 import pytest
 import pytest_asyncio
@@ -49,6 +52,16 @@ PNG = b"\x89PNG\r\n\x1a\nfake"
 ANSWER = '{"country": "FR", "A": "AB-123-CD", "D1": "Renault"}'
 
 
+def _sockaddr(address: str) -> tuple[Any, ...]:
+    """What ``getaddrinfo`` hands back for ``address``: IPv4 as ``(host, port)``,
+    IPv6 as ``(host, port, flowinfo, scope_id)`` with the scope out of the host
+    (``fe80::1%2`` comes back as ``("fe80::1", 0, 0, 2)``)."""
+    if ":" not in address:
+        return (address, 0)
+    host, _, scope = address.partition("%")
+    return (host, 0, 0, int(scope or 0))
+
+
 def _infos(*addresses: str) -> list[tuple[Any, ...]]:
     return [
         (
@@ -56,7 +69,7 @@ def _infos(*addresses: str) -> list[tuple[Any, ...]]:
             socket.SOCK_STREAM,
             6,
             "",
-            (address, 0),
+            _sockaddr(address),
         )
         for address in addresses
     ]
@@ -160,25 +173,6 @@ def _consent_detail(base_url: str) -> dict[str, str]:
         "host": llm_client.endpoint_host(base_url) or "",
         "endpoint": llm_client.endpoint_id(base_url),
     }
-
-
-def _flip_after_first_read(
-    monkeypatch: pytest.MonkeyPatch, before: dict[str, str], after: dict[str, str]
-) -> None:
-    """Answer the URL and key reads from ``before`` until the first of them is
-    done, then from ``after``: an admin's save landing between the two reads,
-    whichever comes first."""
-    real_get = SettingsService.get
-    state = {"values": before}
-
-    async def get(db: AsyncSession, key: str) -> Setting | None:
-        if key not in before:
-            return await real_get(db, key)
-        value = state["values"][key]
-        state["values"] = after
-        return Setting(key=key, value=value, category="integrations")
-
-    monkeypatch.setattr(SettingsService, "get", get)
 
 
 class TestPinnedSend:
@@ -347,62 +341,133 @@ class TestPinnedSend:
         assert exc.value.status_code == 502
         assert [r.url.host for r in server.attempts] == ["::1"]
 
-    async def test_a_url_changed_to_a_public_one_mid_read_sends_nothing(
-        self, llm_rows, resolver, server, monkeypatch: pytest.MonkeyPatch
+    async def test_a_url_changed_to_a_public_one_since_consent_sends_nothing(
+        self, llm_rows, resolver, server
     ):
-        """(10) The save lands between the key read and the URL read: the new
-        URL is asked about, and the old URL never sees the new key."""
+        """(10) Consent passed the LAN URL; an admin has since saved a cloud URL
+        and its key. The new URL is asked about, and nothing goes anywhere."""
         cloud = "https://llm.example.com/v1"
         resolver.answers["ollama.lan"] = ["192.168.1.20"]
         resolver.answers["llm.example.com"] = [PUBLIC]
-        _flip_after_first_read(
-            monkeypatch,
-            before={URL_SETTING: LAN, KEY_SETTING: "sk-lan"},
-            after={URL_SETTING: cloud, KEY_SETTING: "sk-cloud"},
-        )
+        await _put(llm_rows, {URL_SETTING: cloud, KEY_SETTING: "sk-cloud"})
         with pytest.raises(HTTPException) as exc:
             await _read(llm_rows, CheckedEndpoint(LAN, local_only=True))
         assert exc.value.status_code == 409
         assert exc.value.detail == _consent_detail(cloud)
         assert server.attempts == []
 
-    async def test_a_url_changed_to_another_local_one_mid_read_goes_pinned_there(
-        self, llm_rows, resolver, server, monkeypatch: pytest.MonkeyPatch
+    async def test_a_url_changed_to_another_local_one_goes_there_with_its_own_key(
+        self, llm_rows, resolver, server
     ):
-        """(10) The new URL is checked as if new, and it's local."""
+        """(10) The new URL is checked as if new, it's local, and it gets the
+        key saved with it, never the old one."""
         gpu = "http://gpu.lan:11434/v1"
         resolver.answers["ollama.lan"] = ["192.168.1.20"]
         resolver.answers["gpu.lan"] = ["192.168.1.30"]
-        _flip_after_first_read(
-            monkeypatch,
-            before={URL_SETTING: LAN, KEY_SETTING: "sk-lan"},
-            after={URL_SETTING: gpu, KEY_SETTING: "sk-gpu"},
-        )
+        await _put(llm_rows, {URL_SETTING: gpu, KEY_SETTING: "sk-gpu"})
         await _read(llm_rows, CheckedEndpoint(LAN, local_only=True))
         [request] = server.attempts
         assert str(request.url) == "http://192.168.1.30:11434/v1/chat/completions"
         assert request.headers["host"] == "gpu.lan:11434"
+        assert request.headers["authorization"] == "Bearer sk-gpu"
         assert server.clients[0].get("trust_env") is False
 
     async def test_a_yes_to_one_external_endpoint_doesnt_cover_the_next(
-        self, llm_rows, resolver, server, monkeypatch: pytest.MonkeyPatch
+        self, llm_rows, resolver, server
     ):
         """(10) D2b for an approved endpoint: no pin would catch this one, so the
-        compare must. The person said yes to OpenRouter; by the send the
-        setting says OpenAI."""
+        compare must. The person said yes to OpenRouter; the setting now says
+        OpenAI."""
         approved = "https://openrouter.ai/api/v1"
         changed = "https://api.openai.com/v1"
         resolver.answers["api.openai.com"] = [PUBLIC]
-        _flip_after_first_read(
-            monkeypatch,
-            before={URL_SETTING: approved, KEY_SETTING: "sk-or"},
-            after={URL_SETTING: changed, KEY_SETTING: "sk-openai"},
-        )
+        await _put(llm_rows, {URL_SETTING: changed, KEY_SETTING: "sk-openai"})
         with pytest.raises(HTTPException) as exc:
             await _read(llm_rows, CheckedEndpoint(approved, local_only=False))
         assert exc.value.status_code == 409
         assert exc.value.detail == _consent_detail(changed)
         assert server.attempts == []
+
+    async def test_the_url_and_its_key_come_from_one_read(
+        self, llm_rows, resolver, server, monkeypatch: pytest.MonkeyPatch, test_sessionmaker
+    ):
+        """An admin's save lands right after the send's settings read. Whatever
+        that read saw, the address and the key it sends go together: the LAN
+        box with the LAN key, never one URL with the other's key."""
+        gpu = "http://gpu.lan:11434/v1"
+        resolver.answers["ollama.lan"] = ["192.168.1.20"]
+        resolver.answers["gpu.lan"] = ["192.168.1.30"]
+        await _put(llm_rows, {URL_SETTING: LAN, KEY_SETTING: "sk-lan"})
+        saved: list[str] = []
+        async with test_sessionmaker() as request_db:
+            real_execute = request_db.execute
+
+            async def execute(statement: Any, *args: Any, **kwargs: Any) -> Any:
+                result = await real_execute(statement, *args, **kwargs)
+                if not saved and _binds_any(statement, {URL_SETTING, KEY_SETTING}):
+                    saved.append(gpu)
+                    await _put(llm_rows, {URL_SETTING: gpu, KEY_SETTING: "sk-gpu"})
+                return result
+
+            monkeypatch.setattr(request_db, "execute", execute)
+            await _read(request_db, CheckedEndpoint(LAN, local_only=True))
+        assert saved == [gpu]
+        [request] = server.requests
+        assert (request.url.host, request.headers["authorization"]) == (
+            "192.168.1.20",
+            "Bearer sk-lan",
+        )
+
+    @pytest.mark.parametrize("row_held", [False, True], ids=["plain", "row-held"])
+    async def test_a_save_from_another_session_is_seen_whole_at_send(
+        self, llm_rows, resolver, server, test_sessionmaker, row_held: bool
+    ):
+        """Two real sessions: consent in the request's own, then another session
+        commits a new URL and key. The send sees both, together. ``row-held`` is
+        a request that already has the URL row loaded: the session hands that
+        object back from its identity map on a row SELECT, old value and all."""
+        gpu = "http://gpu.lan:11434/v1"
+        resolver.answers["ollama.lan"] = ["192.168.1.20"]
+        resolver.answers["gpu.lan"] = ["192.168.1.30"]
+        await _put(llm_rows, {URL_SETTING: LAN, KEY_SETTING: "sk-lan"})
+        async with test_sessionmaker() as request_db:
+            held = await SettingsService.get(request_db, URL_SETTING) if row_held else None
+            checked = await llm_client.require_vision_consent(request_db, approved_endpoint=None)
+            assert checked == CheckedEndpoint(LAN, local_only=True)
+            await _put(llm_rows, {URL_SETTING: gpu, KEY_SETTING: "sk-gpu"})
+            await _read(request_db, checked)
+            assert held is None or held.value == LAN  # still the old object
+        [request] = server.requests
+        assert str(request.url) == "http://192.168.1.30:11434/v1/chat/completions"
+        assert request.headers["authorization"] == "Bearer sk-gpu"
+
+    async def test_a_send_time_refusal_asks_up_front_next_time(self, llm_rows, resolver, server):
+        """The cache said local and the send found otherwise: the next read
+        gets the question before any OCR, not after it."""
+        await _put(llm_rows, {URL_SETTING: LAN})
+        resolver.answers["ollama.lan"] = ["192.168.1.20"]
+        checked = await llm_client.require_vision_consent(llm_rows, approved_endpoint=None)
+        resolver.answers["ollama.lan"] = [PUBLIC]
+        with pytest.raises(HTTPException):
+            await _read(llm_rows, checked)
+        lookups = len(resolver.calls)
+
+        with pytest.raises(HTTPException) as exc:
+            await llm_client.require_vision_consent(llm_rows, approved_endpoint=None)
+        assert exc.value.status_code == 409
+        assert exc.value.detail == _consent_detail(LAN)
+        assert len(resolver.calls) == lookups  # answered from the cache
+        assert server.attempts == []
+
+    async def test_a_scoped_link_local_address_keeps_its_scope(self, llm_rows, resolver, server):
+        """``fe80::`` means nothing without the interface: drop the scope and
+        the connect goes nowhere."""
+        await _put(llm_rows, {URL_SETTING: LAN})
+        resolver.answers["ollama.lan"] = ["fe80::1%2", "fe80::1%3"]
+        await _read(llm_rows, CheckedEndpoint(LAN, local_only=True))
+        [request] = server.requests
+        assert str(request.url) == "http://[fe80::1%2]:11434/v1/chat/completions"
+        assert request.headers["host"] == "ollama.lan:11434"
 
     async def test_a_yes_after_a_send_time_refusal_goes_by_name(self, llm_rows, resolver, server):
         """(11) Control: the answer to a send-time 409 (whose ``endpoint`` is
@@ -499,6 +564,132 @@ class TestPinnedSend:
         assert server.attempts == []
 
 
+class _Network(httpcore.AsyncNetworkBackend):
+    """A network where each host's TCP connect and TLS handshake take a set
+    time, honouring the timeout httpcore hands each phase as the real backend
+    does, and every reply comes ``reply_after`` seconds after it's asked for."""
+
+    def __init__(self, phases: dict[str, tuple[float, float]], reply_after: float = 0.0) -> None:
+        self.phases = phases
+        self.reply_after = reply_after
+        #: (host, seconds since the network was built) per TCP connect.
+        self.connects: list[tuple[str, float]] = []
+        self._loop = asyncio.get_running_loop()
+        self._started = self._loop.time()
+
+    async def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options: Any = None,
+    ) -> httpcore.AsyncNetworkStream:
+        self.connects.append((host, self._loop.time() - self._started))
+        tcp, tls = self.phases.get(host, (0.0, 0.0))
+        await _phase(tcp, timeout)
+        return _Stream(tls, self.reply_after)
+
+    async def connect_unix_socket(
+        self, path: str, timeout: float | None = None, socket_options: Any = None
+    ) -> httpcore.AsyncNetworkStream:
+        raise NotImplementedError
+
+    async def sleep(self, seconds: float) -> None:
+        await asyncio.sleep(seconds)
+
+
+async def _phase(seconds: float, timeout: float | None) -> None:
+    if timeout is not None and seconds > timeout:
+        await asyncio.sleep(timeout)
+        raise httpcore.ConnectTimeout("phase timed out")
+    await asyncio.sleep(seconds)
+
+
+class _Stream(httpcore.AsyncNetworkStream):
+    def __init__(self, tls: float, reply_after: float) -> None:
+        self._tls = tls
+        self._reply_after = reply_after
+        body = json.dumps({"choices": [{"message": {"content": ANSWER}}]}).encode()
+        self._reply = [
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+            + f"Content-Length: {len(body)}\r\n\r\n".encode()
+            + body
+        ]
+
+    async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+        if self._reply_after:
+            await asyncio.sleep(self._reply_after)
+            self._reply_after = 0.0
+        return self._reply.pop(0) if self._reply else b""
+
+    async def write(self, buffer: bytes, timeout: float | None = None) -> None:
+        return None
+
+    async def aclose(self) -> None:
+        return None
+
+    async def start_tls(
+        self,
+        ssl_context: ssl.SSLContext,
+        server_hostname: str | None = None,
+        timeout: float | None = None,
+    ) -> httpcore.AsyncNetworkStream:
+        await _phase(self._tls, timeout)
+        return self
+
+    def get_extra_info(self, info: str) -> Any:
+        return None
+
+
+@contextmanager
+def _on_network(network: _Network) -> Iterator[None]:
+    """Every client the code builds talks to ``network`` through httpx's own
+    transport and httpcore, so the connect and TLS phases and the trace hook
+    are the real ones."""
+    real = httpx.AsyncClient
+
+    def make(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
+        transport = httpx.AsyncHTTPTransport()
+        transport._pool = httpcore.AsyncConnectionPool(network_backend=network)
+        return real(*args, transport=transport, **kwargs)
+
+    with patch("httpx.AsyncClient", side_effect=make):
+        yield
+
+
+class TestConnectDeadline:
+    async def test_a_tls_handshake_counts_against_the_address_cap(
+        self, llm_rows, resolver, monkeypatch: pytest.MonkeyPatch
+    ):
+        """httpcore gives TCP and TLS the connect timeout each. A slow connect
+        followed by a stalled handshake mustn't hold the next address back
+        past its 0.8 s (httpcore's own timeouts alone would take 1.5 s)."""
+        monkeypatch.setattr(llm_client, "PER_ADDRESS_CONNECT_SECONDS", 0.8)
+        url = "https://ollama.lan/v1"
+        await _put(llm_rows, {URL_SETTING: url})
+        resolver.answers["ollama.lan"] = ["::1", "127.0.0.1"]
+        network = _Network({"::1": (0.7, 10.0)})
+        with _on_network(network):
+            assert await _read(llm_rows, CheckedEndpoint(url, local_only=True)) == ANSWER
+        assert [host for host, _ in network.connects] == ["::1", "127.0.0.1"]
+        assert network.connects[1][1] < 1.15
+
+    async def test_a_slow_answer_after_the_request_went_out_is_waited_for(
+        self, llm_rows, resolver, monkeypatch: pytest.MonkeyPatch
+    ):
+        """The address cap stops at the request going out. The model taking
+        longer than that to answer is the model thinking: no cut, no replay."""
+        monkeypatch.setattr(llm_client, "PER_ADDRESS_CONNECT_SECONDS", 0.3)
+        url = "http://localhost:11434/v1"
+        await _put(llm_rows, {URL_SETTING: url})
+        resolver.answers["localhost"] = ["::1", "127.0.0.1"]
+        network = _Network({}, reply_after=0.8)
+        with _on_network(network):
+            assert await _read(llm_rows, CheckedEndpoint(url, local_only=True)) == ANSWER
+        assert [host for host, _ in network.connects] == ["::1"]
+
+
 class TestThroughARoute:
     async def test_a_certificate_photo_reaches_the_client_pinned(
         self, client: AsyncClient, auth_headers, llm_rows, resolver, server
@@ -517,6 +708,17 @@ class TestThroughARoute:
         assert str(request.url) == "http://192.168.1.20:11434/v1/chat/completions"
         assert request.headers["host"] == "ollama.lan:11434"
         assert server.clients[0].get("trust_env") is False
+
+
+def _binds_any(statement: Any, keys: set[str]) -> bool:
+    """Whether a statement's bound values name any of ``keys``."""
+    compiled = getattr(statement, "compile", None)
+    if compiled is None:
+        return False
+    found: set[Any] = set()
+    for value in compiled().params.values():
+        found.update(value if isinstance(value, list | tuple) else [value])
+    return bool(found & keys)
 
 
 def _first_certificate() -> str:
