@@ -126,6 +126,13 @@ export default function SettingsNotificationsTab() {
     })
   }, [])
 
+  // The loader reads t through a ref. A new t comes with every language or
+  // number format change, and reloading then would wipe unsaved edits.
+  const tRef = useRef(t)
+  useEffect(() => {
+    tRef.current = t
+  }, [t])
+
   const loadSettings = useCallback(async () => {
     try {
       const response = await api.get('/settings')
@@ -150,11 +157,11 @@ export default function SettingsNotificationsTab() {
       setFormData(newFormData)
       setLoadedFormData(newFormData)
     } catch {
-      setMessage({ type: 'error', text: t('notifications.loadError') })
+      setMessage({ type: 'error', text: tRef.current('notifications.loadError') })
     } finally {
       setLoading(false)
     }
-  }, [t])
+  }, [])
 
   useEffect(() => {
     loadSettings()
