@@ -84,12 +84,41 @@ class TestIsLocalEndpoint:
         assert await llm_client.is_local_endpoint(base_url) is False
 
     @pytest.mark.parametrize(
-        "base_url", ["http://ollama:11434/v1", "http://localhost:11434/v1", "http://nas.local/v1"]
+        "base_url",
+        [
+            "http://[2002:808:808::1]:11434/v1",
+            "http://[2002:c0a8:114::1]:11434/v1",
+            "http://[2001:0:4136:e378:8000:63bf:3fff:fdd2]:11434/v1",
+        ],
+        ids=["6to4-public-v4", "6to4-private-v4", "teredo"],
     )
-    async def test_single_label_and_dot_local_names_are_local(self, resolver, base_url: str):
+    async def test_6to4_and_teredo_addresses_are_external(self, resolver, base_url: str):
+        # Both tunnel through a public IPv4 relay, and Python calls them private.
+        # The whole prefix is out, even when the wrapped IPv4 is a LAN one.
         calls = resolver({})
-        assert await llm_client.is_local_endpoint(base_url) is True
+        assert await llm_client.is_local_endpoint(base_url) is False
         assert calls == []
+
+    async def test_a_single_label_name_is_looked_up_and_local_when_private(self, resolver):
+        calls = resolver({"ollama": ["172.18.0.5"]})
+        assert await llm_client.is_local_endpoint("http://ollama:11434/v1") is True
+        assert calls == ["ollama"]
+
+    async def test_a_single_label_name_resolving_public_is_external(self, resolver):
+        # The search domain can turn ``ollama`` into ``ollama.example.com``.
+        calls = resolver({"ollama": ["93.184.216.34"]})
+        assert await llm_client.is_local_endpoint("http://ollama:11434/v1") is False
+        assert calls == ["ollama"]
+
+    async def test_an_unresolvable_dot_local_name_is_external(self, resolver):
+        calls = resolver({})
+        assert await llm_client.is_local_endpoint("http://nas.local/v1") is False
+        assert calls == ["nas.local"]
+
+    async def test_localhost_is_looked_up_and_local(self, resolver):
+        calls = resolver({"localhost": ["127.0.0.1", "::1"]})
+        assert await llm_client.is_local_endpoint("http://localhost:11434/v1") is True
+        assert calls == ["localhost"]
 
     async def test_names_resolving_to_private_addresses_are_local(self, resolver):
         resolver(

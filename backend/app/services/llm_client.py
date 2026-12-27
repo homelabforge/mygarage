@@ -79,6 +79,9 @@ ApprovedEndpoint = Annotated[
 #: Carrier-grade NAT space: Tailscale hands out addresses from it, and
 #: ``ipaddress`` does not count it as private.
 _SHARED_ADDRESS_SPACE = ipaddress.ip_network("100.64.0.0/10")
+#: 6to4 and Teredo wrap a public IPv4 and go out through a public relay, but
+#: ``ipaddress`` calls them private. Never local, whatever they wrap.
+_IPV4_TUNNELS = (ipaddress.ip_network("2002::/16"), ipaddress.ip_network("2001::/32"))
 #: A base URL's locality, believed for five minutes before it is looked up again.
 _locality_cache: TTLCache[str, bool] = TTLCache(ttl_seconds=300.0, max_size=32)
 
@@ -109,6 +112,8 @@ def _is_local_address(address: str) -> bool:
         return False
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
         ip = ip.ipv4_mapped
+    if any(ip in tunnel for tunnel in _IPV4_TUNNELS):
+        return False
     if ip.is_loopback or ip.is_private or ip.is_link_local:
         return True
     return isinstance(ip, ipaddress.IPv4Address) and ip in _SHARED_ADDRESS_SPACE
@@ -125,10 +130,10 @@ def _resolve(name: str) -> list[tuple[Any, ...]]:
 
 
 def _host_is_local(host: str) -> bool:
-    """Blocking: an address literal is classified as is; ``.local`` and
-    single-label names (``ollama``, ``localhost``) are local by name; any
-    other name is resolved and is local only when EVERY address it resolves
-    to is. A name that does not resolve is external: fail closed."""
+    """Blocking: an address literal is classified as is; every name is
+    resolved, ``ollama``, ``localhost`` and ``*.local`` included, and is local
+    only when EVERY address it resolves to is. A name that does not resolve
+    is external: fail closed."""
     try:
         ipaddress.ip_address(host.split("%", 1)[0])
     except ValueError:
@@ -138,8 +143,8 @@ def _host_is_local(host: str) -> bool:
     name = host.rstrip(".").lower()
     if not name:
         return False
-    if name.endswith(".local") or "." not in name:
-        return True
+    # No trusting a name by its shape: a search domain can turn ``ollama``
+    # into a public host, and ``.local`` is whatever the resolver says.
     try:
         infos = _resolve(name)
     except OSError, UnicodeError:
@@ -151,7 +156,10 @@ def _host_is_local(host: str) -> bool:
 async def is_local_endpoint(base_url: str) -> bool:
     """Whether the endpoint sits on the household's own network: loopback,
     private, link-local or 100.64.0.0/10 addresses, so ``host.docker.internal``,
-    a ``*.lan`` name and a Tailscale address all count. Cached per base URL."""
+    a ``*.lan`` name and a Tailscale address all count. A name counts by what
+    it resolves to, never by its shape, so ``ollama`` or ``nas.local`` is
+    local only when it resolves to such addresses. 6to4 and Teredo addresses
+    never count. Cached per base URL."""
     cached = _locality_cache.get(base_url)
     if cached is not None:
         return cached
