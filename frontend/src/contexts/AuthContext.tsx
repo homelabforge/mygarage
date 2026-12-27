@@ -556,12 +556,13 @@ export function AuthProvider({ children }: { children: ReactNode}) {
     return () => document.removeEventListener('visibilitychange', onVisibilityChange)
   }, [refreshPublicSettings])
 
-  // Another tab saved a preference on this account, so reload the user here too.
-  // Refs, since a stale closure could still think nobody's signed in. runLoad
-  // orders the loads, and loading never goes back to true, so open forms stay put.
+  // Another tab saved a preference. The ping names nobody, so the reload asks the
+  // server whose cookie this is, and loading stays false so open forms stay put.
+  // Refs, because a stale closure could still think nobody's signed in.
   useEffect(() => {
     const onStorage = (event: StorageEvent): void => {
       if (event.key !== PERSONAL_PREFS_SAVED_KEY || event.newValue === null) return
+      if (event.storageArea !== localStorage) return
       const mode = authModeRef.current
       if (publishedRef.current === null || (mode !== 'local' && mode !== 'oidc')) return
       void runLoad('reload')
@@ -666,8 +667,12 @@ export function AuthProvider({ children }: { children: ReactNode}) {
       return { data, csrfFailure, operation: begin() }
     }).catch((error: unknown) => {
       if (statusOf(error) === undefined && authModeRef.current !== 'none') {
+        // Reads already out answer for a cookie that may be gone, so this takes
+        // over from them, like a logout. Nothing new goes out.
+        const op = begin()
         clearIdentity()
         releaseOfflineData()
+        op.end()
       }
       throw error
     })

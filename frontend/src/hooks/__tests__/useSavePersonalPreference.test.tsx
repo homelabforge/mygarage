@@ -29,6 +29,8 @@ import { useSavePersonalPreference } from '../useSavePersonalPreference'
 // The key the save writes and AuthContext listens for.
 const PING = 'mygarage:personal-prefs-saved'
 const NOW = 1_766_700_000_000
+// The time and a count, nothing about the account.
+const PING_VALUE = new RegExp(`^${NOW}-\\d+$`)
 
 const mockedPut = vi.mocked(api.put)
 
@@ -58,16 +60,38 @@ describe('useSavePersonalPreference', () => {
           failReload = reject
         })
     )
+    // Only the other tabs hear the ping. This one reloads itself, so it fires no event of its own.
+    const heard: (string | null)[] = []
+    const listen = (event: StorageEvent): void => {
+      heard.push(event.key)
+    }
+    window.addEventListener('storage', listen)
 
     const saving = save()('decimal_separator', 'comma', 'decimal_separator')
     await waitFor(() => expect(h.refreshUser).toHaveBeenCalledTimes(1))
 
-    expect(localStorage.getItem(PING)).toBe(String(NOW))
+    const sent = localStorage.getItem(PING)
+    expect(sent).toMatch(PING_VALUE)
     // The server holds the value already, so the other tabs still hear about it.
     failReload(new Error('reload down'))
     await expect(saving).rejects.toThrow('reload down')
-    expect(localStorage.getItem(PING)).toBe(String(NOW))
+    window.removeEventListener('storage', listen)
+    expect(localStorage.getItem(PING)).toBe(sent)
+    expect(heard).not.toContain(PING)
     expect(h.applySaved).toHaveBeenCalledTimes(1)
+  })
+
+  it('two saves in the same millisecond write two different pings, so the second one still fires', async () => {
+    const pings: (string | null)[] = []
+
+    await save()('decimal_separator', 'comma', 'decimal_separator')
+    pings.push(localStorage.getItem(PING))
+    await save()('decimal_separator', 'period', 'decimal_separator')
+    pings.push(localStorage.getItem(PING))
+
+    expect(pings[1]).not.toBe(pings[0])
+    expect(pings[0]).toMatch(PING_VALUE)
+    expect(pings[1]).toMatch(PING_VALUE)
   })
 
   // Regression guard: true before the ping existed, false the day auth mode none pings too.

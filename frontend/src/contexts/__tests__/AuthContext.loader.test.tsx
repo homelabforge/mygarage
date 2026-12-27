@@ -103,6 +103,17 @@ const loginReply = (id: number): Reply => ({
 })
 const UNAUTHORIZED = { response: { status: 401 } }
 const OFFLINE = Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK' })
+// A login POST that never answered: no status, so it may still have set a cookie.
+const TIMEOUT = Object.assign(new Error('timeout of 15000ms exceeded'), { code: 'ECONNABORTED' })
+
+// The key a preference saved in another tab writes (Task 8). Hearing it, this
+// tab reloads who's signed in.
+const PING = 'mygarage:personal-prefs-saved'
+function ping(): void {
+  act(() => {
+    window.dispatchEvent(new StorageEvent('storage', { key: PING, newValue: '1766700000000-1', storageArea: localStorage }))
+  })
+}
 
 // The CSRF store, as the real helpers keep it. expireSession on /login
 // clears it and stays put.
@@ -1383,7 +1394,6 @@ describe('one loader decides who is signed in', () => {
   // none; the form shows the error and a retry settles it.
   it('P34: a login POST that gets no answer takes A down and lets go of the marker', async () => {
     await bootAs(A)
-    const TIMEOUT = Object.assign(new Error('timeout of 15000ms exceeded'), { code: 'ECONNABORTED' })
     answer('POST /auth/login', { error: TIMEOUT })
     const reads = count('GET /auth/me')
     const login = track(() => auth().login('bob', 'pw'))
@@ -1419,7 +1429,6 @@ describe('one loader decides who is signed in', () => {
     await waitFor(() => expect(localStorage.getItem(MARKER)).toBe('local'))
     await settle()
     localStorage.setItem('vehicle-cache-local-VIN1', 'open-copy')
-    const TIMEOUT = Object.assign(new Error('timeout of 15000ms exceeded'), { code: 'ECONNABORTED' })
     answer('POST /auth/login', { error: TIMEOUT })
 
     const login = track(() => auth().login('alice', 'pw'))
@@ -1429,5 +1438,114 @@ describe('one loader decides who is signed in', () => {
     expect(localStorage.getItem(MARKER)).toBe('local')
     expect(localStorage.getItem('vehicle-cache-local-VIN1')).toBe('open-copy')
     expect(owner()).toBe('local|local')
+  })
+
+  // Task 8 R1-H1: a preference saved in another tab starts a reload here. Its
+  // /auth/me went out under the old cookie, so once a login POST gets no answer
+  // it mustn't put the last account back or claim its copies.
+  it("P35: a ping's reload that answers after a login POST got no answer never brings A back", async () => {
+    await bootAs(A)
+    answer('GET /auth/me', 'hold')
+    ping()
+    const late = await nextHeld('GET /auth/me')
+    answer('POST /auth/login', { error: TIMEOUT })
+    const login = track(() => auth().login('bob', 'pw'))
+    await waitFor(() => expect(login.state).toBe('rejected'))
+    await settle()
+    expect(state()).toBe('false|none')
+    expect(localStorage.getItem(MARKER)).toBeNull()
+
+    await act(async () => late.resolve(A))
+    await settle()
+
+    // red: the reload was still the newest, so it put A back and claimed the marker.
+    expect(state()).toBe('false|none')
+    expect(localStorage.getItem(MARKER)).toBeNull()
+  })
+
+  // Preservation: a POST the server turned down set no cookie, so the ping's
+  // reload still lands, with whatever the other tab changed.
+  it("P35b: a ping's reload still lands after a login the server turned down", async () => {
+    await bootAs(A)
+    answer('GET /auth/me', 'hold')
+    ping()
+    const late = await nextHeld('GET /auth/me')
+    answer('POST /auth/login', { error: UNAUTHORIZED })
+    const login = track(() => auth().login('bob', 'wrong'))
+    await waitFor(() => expect(login.state).toBe('rejected'))
+
+    await act(async () => late.resolve({ ...A, decimal_separator: ',' }))
+    await settle()
+
+    expect(state()).toBe('false|1')
+    expect(screen.getByTestId('decimal')).toHaveTextContent(',')
+    expect(localStorage.getItem(MARKER)).toBe('1')
+  })
+
+  // Regression guard: a ping during a sign-in as the account already up. The
+  // reload is newest and finds the same account, so that's who the login reports.
+  it('P36: a ping during a sign-in as the same account ends on that account, its token and its marker', async () => {
+    await bootAs(A)
+    answer('POST /auth/login', loginReply(1))
+    answer('GET /auth/me', 'hold', 'hold')
+    const login = track(() => auth().login('alice', 'pw'))
+    const own = await nextHeld('GET /auth/me')
+    ping()
+    const reload = await nextHeld('GET /auth/me')
+
+    await act(async () => own.resolve(A))
+    await act(async () => reload.resolve(A))
+    await waitFor(() => expect(login.state).toBe('resolved'))
+    await settle()
+
+    expect(state()).toBe('false|1')
+    expect(csrf).toBe('csrf-1')
+    expect(localStorage.getItem(MARKER)).toBe('1')
+  })
+
+  // Regression guard: the ping's read went out under the old cookie and comes
+  // back 401 after the sign-in. The login is newest, so the session stays.
+  it("P36b: a ping's late 401 after a sign-in leaves the new session up", async () => {
+    await bootAs(A)
+    answer('GET /auth/me', 'hold')
+    ping()
+    const late = await nextHeld('GET /auth/me')
+    answer('POST /auth/login', loginReply(1))
+    answer('GET /auth/me', { data: A })
+    const login = track(() => auth().login('alice', 'pw'))
+    await waitFor(() => expect(login.state).toBe('resolved'))
+
+    await act(async () => late.reject(UNAUTHORIZED))
+    await settle()
+
+    expect(state()).toBe('false|1')
+    expect(csrf).toBe('csrf-1')
+    expect(expireSession).not.toHaveBeenCalled()
+    expect(localStorage.getItem(MARKER)).toBe('1')
+  })
+
+  // Regression guard: a confirmed sign-out takes over from the ping's reload,
+  // so neither a late user nor a late 401 changes anything after it.
+  it.each([
+    ['a late user', { data: A }],
+    ['a late 401', { error: UNAUTHORIZED }],
+  ] as const)("P37: after a confirmed sign-out, the ping's reload answering with %s changes nothing", async (_name, reply) => {
+    await bootAs(A)
+    csrf = 'csrf-1'
+    answer('GET /auth/me', 'hold')
+    ping()
+    const late = await nextHeld('GET /auth/me')
+    answer('POST /auth/logout', { data: {} })
+    const logout = track(() => auth().logout())
+    await waitFor(() => expect(logout.state).toBe('resolved'))
+    expect(logout.value).toBe(true)
+
+    await act(async () => ('data' in reply ? late.resolve(reply.data) : late.reject(reply.error)))
+    await settle()
+
+    expect(state()).toBe('false|none')
+    expect(csrf).toBeNull()
+    expect(expireSession).not.toHaveBeenCalled()
+    expect(localStorage.getItem(MARKER)).toBeNull()
   })
 })

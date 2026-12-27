@@ -36,7 +36,8 @@ vi.mock('../../services/api', () => ({
 vi.mock('../../utils/swCapability', () => ({ controllerKeepsNoAccountData: vi.fn() }))
 
 // The global mock's i18n has no emit, and the decimal mark sync announces a
-// change through it. Stable identities, like the real one.
+// change through it. This t never changes. The real one hands out a new t on
+// every languageChanged; the settings tab tests cover what that reruns.
 vi.mock('react-i18next', () => {
   const t = (key: string): string => key
   const i18n = { language: 'en', emit: () => true, changeLanguage: () => Promise.resolve() }
@@ -275,6 +276,27 @@ describe('AuthContext follows a preference saved in another tab', () => {
 
     otherTab('decimal_separator', 'comma')
     otherTab(PING, null)
+    await settle()
+
+    expect(reads('/auth/me')).toBe(meReads)
+    expect(reads('/settings/public')).toBe(settings)
+  })
+
+  // Regression guard: the ping lives in localStorage. A frame writing the same key
+  // to sessionStorage isn't another tab's save.
+  it('the ping key changing in sessionStorage reloads nothing', async () => {
+    serve('local')
+    renderWithQueryClient(<AuthProvider><Probe /></AuthProvider>)
+    await waitFor(() => expect(state()).toBe('false|1|null'))
+    const settings = reads('/settings/public')
+    const meReads = reads('/auth/me')
+
+    act(() => {
+      sessionStorage.setItem(PING, '1766700000000-1')
+      window.dispatchEvent(
+        new StorageEvent('storage', { key: PING, newValue: '1766700000000-1', storageArea: sessionStorage }),
+      )
+    })
     await settle()
 
     expect(reads('/auth/me')).toBe(meReads)
