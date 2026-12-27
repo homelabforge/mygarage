@@ -38,6 +38,7 @@ from app.routes.insurance import PARTIAL_SCAN_WARNING
 from app.services import document_images, document_ocr, read_budget
 from app.services.document_ocr import ScanText
 from app.services.document_reader_service import AI_READING_NOT_CONFIGURED, DocumentReadResult
+from app.services.llm_client import CheckedEndpoint
 from app.utils.household_time import household_today
 from tests._logged import CaplogOnly
 from tests._policy_scope import PolicyScope
@@ -1216,6 +1217,8 @@ READ_DOCUMENT = "app.routes.insurance.document_reader_service.read_document"
 READING_ENABLED = "app.routes.insurance.document_reader_service.reading_enabled"
 TESSERACT = "pytesseract.image_to_string"
 VISION_CONSENT = "app.services.document_reader_service.llm_client.require_vision_consent"
+#: What consent hands back for the default endpoint: local, so the send is pinned.
+LOCAL_ENDPOINT = CheckedEndpoint("http://127.0.0.1:11434/v1", local_only=True)
 #: Where a refused photo could be logged on its way to the 422.
 _OCR_LOGGERS = (
     "app.services.document_ocr",
@@ -1805,7 +1808,7 @@ class TestPolicyPhotosWithoutAi:
         model.__aexit__ = AsyncMock(return_value=None)
         with (
             _reading(True),
-            patch(VISION_CONSENT, new=AsyncMock(return_value="http://127.0.0.1:11434/v1")),
+            patch(VISION_CONSENT, new=AsyncMock(return_value=LOCAL_ENDPOINT)),
             patch("httpx.AsyncClient", return_value=model),
             patch(
                 "app.routes.insurance.InsuranceService.attachable_vehicles", new=AsyncMock()
@@ -1854,7 +1857,7 @@ class TestPolicyPhotosWithoutAi:
         with (
             caplog_only(*_OCR_LOGGERS),
             _reading(reading),
-            patch(VISION_CONSENT, new=AsyncMock(return_value="http://127.0.0.1:11434/v1")),
+            patch(VISION_CONSENT, new=AsyncMock(return_value=LOCAL_ENDPOINT)),
             patch(TESSERACT) as ocr,
         ):
             response = await client.post(
@@ -1890,7 +1893,7 @@ class TestPolicyPhotosWithoutAi:
             caplog_only(*_OCR_LOGGERS),
             warnings.catch_warnings(),
             _reading(reading),
-            patch(VISION_CONSENT, new=AsyncMock(return_value="http://127.0.0.1:11434/v1")),
+            patch(VISION_CONSENT, new=AsyncMock(return_value=LOCAL_ENDPOINT)),
             patch(TESSERACT) as ocr,
         ):
             warnings.simplefilter("error", Image.DecompressionBombWarning)

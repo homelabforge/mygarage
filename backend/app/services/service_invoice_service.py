@@ -1204,9 +1204,9 @@ async def read_service_invoice(
 
     # Before any work on the file: an endpoint outside the network that the
     # person hasn't said yes to is a 409 now, not after a minute of OCR. The
-    # URL consent approved is the one the text or the images go to; reading
-    # the setting again would let a change in between send it somewhere unchecked.
-    base_url = await llm_client.require_vision_consent(db, approved_endpoint=approved_endpoint)
+    # text or the images carry what consent approved, so the send can check
+    # it again: a changed setting asks again, and a local one goes pinned.
+    endpoint = await llm_client.require_vision_consent(db, approved_endpoint=approved_endpoint)
     prompt = prompt_for(KIND)
     read_offline = _pdf_text if is_pdf(filename, content_type) else _scan_text
     offline = await read_offline(file_bytes, filename, content_type)
@@ -1226,7 +1226,7 @@ async def read_service_invoice(
             # A long invoice needs more than the default 60 s; the budget still caps it.
             timeout=READ_BUDGET_SECONDS,
             max_tokens=prompt.max_tokens,
-            base_url=base_url,
+            endpoint=endpoint,
         )
         raw = llm_client.extract_json_object(str(content))
         fields, warnings = document_reader_service.coerce_fields(raw, prompt.keys)
@@ -1241,7 +1241,7 @@ async def read_service_invoice(
             content_type=content_type,
             # The text layer and OCR were tried above and found nothing.
             offline_read_done=True,
-            checked_base_url=base_url,
+            checked_endpoint=endpoint,
         )
         fields, warnings, source, model = dict(read.fields), list(read.warnings), "llm", read.model
 
