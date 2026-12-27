@@ -469,6 +469,21 @@ class TestPinnedSend:
         assert str(request.url) == "http://[fe80::1%2]:11434/v1/chat/completions"
         assert request.headers["host"] == "ollama.lan:11434"
 
+    async def test_the_same_address_on_another_interface_is_its_own_target(
+        self, llm_rows, resolver, server
+    ):
+        """``fe80::1%2`` and ``fe80::1%3`` are two boxes on two links. When the
+        first won't connect, the second is tried, with its own scope."""
+        await _put(llm_rows, {URL_SETTING: LAN})
+        resolver.answers["ollama.lan"] = ["fe80::1%2", "fe80::1%3"]
+        server.fail["fe80::1%2"] = httpx.ConnectError("refused")
+        assert await _read(llm_rows, CheckedEndpoint(LAN, local_only=True)) == ANSWER
+        assert [str(request.url) for request in server.attempts] == [
+            "http://[fe80::1%2]:11434/v1/chat/completions",
+            "http://[fe80::1%3]:11434/v1/chat/completions",
+        ]
+        assert server.requests[0].headers["host"] == "ollama.lan:11434"
+
     async def test_a_yes_after_a_send_time_refusal_goes_by_name(self, llm_rows, resolver, server):
         """(11) Control: the answer to a send-time 409 (whose ``endpoint`` is
         ``endpoint_id``, as test 1 checks) sends by name, though the cache
@@ -673,7 +688,8 @@ class TestConnectDeadline:
         with _on_network(network):
             assert await _read(llm_rows, CheckedEndpoint(url, local_only=True)) == ANSWER
         assert [host for host, _ in network.connects] == ["::1", "127.0.0.1"]
-        assert network.connects[1][1] < 1.15
+        # Timed from the first connect, so the settings reads and the lookup don't count.
+        assert network.connects[1][1] - network.connects[0][1] < 1.15
 
     async def test_a_slow_answer_after_the_request_went_out_is_waited_for(
         self, llm_rows, resolver, monkeypatch: pytest.MonkeyPatch
