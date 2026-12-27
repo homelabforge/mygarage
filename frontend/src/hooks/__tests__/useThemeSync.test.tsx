@@ -15,10 +15,10 @@ beforeEach(() => {
 })
 
 describe('useThemeSync', () => {
-  it('applies the user’s saved theme when it is light or dark', () => {
-    user = { theme: 'light' }
+  it.each(['light', 'dark', 'system'])('applies the saved %s preference', (theme) => {
+    user = { theme }
     renderHook(() => useThemeSync())
-    expect(setTheme.mock.calls).toStrictEqual([['light']])
+    expect(setTheme.mock.calls).toStrictEqual([[theme]])
   })
 
   it('leaves an unset (null) theme to the local seed', () => {

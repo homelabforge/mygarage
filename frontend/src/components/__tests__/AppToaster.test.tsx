@@ -16,7 +16,7 @@ import Drawer from '../ui/Drawer'
 describe('AppToaster', () => {
   beforeEach(() => {
     liveToasts = []
-    vi.spyOn(ThemeContext, 'useTheme').mockReturnValue({ theme: 'dark', toggleTheme: vi.fn(), setTheme: vi.fn() })
+    vi.spyOn(ThemeContext, 'useTheme').mockReturnValue({ theme: 'dark', preference: 'dark', toggleTheme: vi.fn(), setTheme: vi.fn() })
   })
 
   it('tracks the app theme, drops richColors, and maps status classNames', () => {

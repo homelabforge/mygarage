@@ -9,7 +9,7 @@ import RightCluster from '../RightCluster'
 // mock the hook so the toggle handler is observable without a live provider.
 const themeMocks = vi.hoisted(() => ({ toggleTheme: vi.fn(), setTheme: vi.fn() }))
 vi.mock('../../../hooks/useThemePreference', () => ({
-  useThemePreference: () => ({ theme: 'dark', toggleTheme: themeMocks.toggleTheme, setTheme: themeMocks.setTheme }),
+  useThemePreference: () => ({ preference: 'dark', toggleTheme: themeMocks.toggleTheme, setTheme: themeMocks.setTheme }),
 }))
 vi.mock('../../../contexts/AuthContext')
 // Stub only useNavigate, so where logout sends you is observable.

@@ -1,5 +1,5 @@
 /**
- * Applies the authenticated user's saved light/dark theme to the ThemeContext.
+ * Applies the authenticated user's saved theme preference to the ThemeContext.
  *
  * The server→client half of per-account theme persistence (the write half lives
  * in useThemePreference, which PUTs /auth/me then refreshUser()). Precedence
@@ -16,6 +16,7 @@
  * Mount under both ThemeProvider and AuthProvider (see App.tsx).
  */
 import { useEffect } from 'react'
+import { isThemePreference } from '../constants/theme'
 import { useAuth } from '../contexts/AuthContext'
 import { useTheme } from '../contexts/ThemeContext'
 
@@ -25,7 +26,7 @@ export function useThemeSync(): void {
 
   useEffect(() => {
     const dbTheme = user?.theme
-    if (dbTheme === 'light' || dbTheme === 'dark') {
+    if (isThemePreference(dbTheme)) {
       setTheme(dbTheme)
     }
   }, [user?.theme, setTheme])

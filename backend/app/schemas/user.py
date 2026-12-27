@@ -177,7 +177,7 @@ class UserSelfUpdate(BaseModel):
     inspection_auto_schedule: bool | None = None
     # UI theme accent
     accent_color: str | None = Field(default=None, max_length=20)
-    # UI light/dark theme
+    # UI theme preference
     theme: str | None = Field(default=None, max_length=10)
     # The order the dashboard opens in
     dashboard_sort: str | None = Field(default=None, max_length=16)
@@ -242,7 +242,7 @@ class UserSelfUpdate(BaseModel):
     @field_validator("theme")
     @classmethod
     def validate_theme(cls, v: Any) -> Any:
-        """Validate theme against the light/dark allowlist."""
+        """Validate theme against the supported preferences."""
         if v is not None and v not in SUPPORTED_THEMES:
             raise ValueError("That theme isn't one the app has")
         return v
@@ -352,7 +352,7 @@ class AdminUserUpdate(BaseModel):
     currency_code: str | None = Field(default=None, max_length=3)
     # UI theme accent
     accent_color: str | None = Field(default=None, max_length=20)
-    # UI light/dark theme
+    # UI theme preference
     theme: str | None = Field(default=None, max_length=10)
     # Family/relationship fields
     relationship: RelationshipType = None
@@ -402,7 +402,7 @@ class AdminUserUpdate(BaseModel):
     @field_validator("theme")
     @classmethod
     def validate_theme(cls, v: Any) -> Any:
-        """Validate theme against the light/dark allowlist."""
+        """Validate theme against the supported preferences."""
         if v is not None and v not in SUPPORTED_THEMES:
             raise ValueError("That theme isn't one the app has")
         return v
@@ -506,7 +506,7 @@ class UserResponse(UserBase):
     inspection_auto_schedule: bool = True
     # UI theme accent — None when the user has never explicitly picked one.
     accent_color: str | None = None
-    # UI light/dark theme — None when the user has never explicitly picked one.
+    # UI theme preference — None when the user has never explicitly picked one.
     theme: str | None = None
     # The order the dashboard opens in. A plain string, not narrowed: the client
     # validates it against its own menu and falls back to 'name'.

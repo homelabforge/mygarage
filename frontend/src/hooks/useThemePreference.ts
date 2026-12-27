@@ -12,47 +12,46 @@
  * DB write lives here). Use this at every theme-toggle site (RightCluster,
  * Settings) instead of the raw useTheme setters.
  */
-import { useCallback } from 'react'
+import { useCallback, useRef } from 'react'
 import api from '../services/api'
 import { useTheme } from '../contexts/ThemeContext'
 import { useAuth } from '../contexts/AuthContext'
 
-type Theme = 'light' | 'dark'
+import { nextTheme, type ThemePreference } from '../constants/theme'
 
-interface ThemePreference {
-  theme: Theme
-  setTheme: (theme: Theme) => void
-  toggleTheme: () => void
-}
-
-export function useThemePreference(): ThemePreference {
-  const { theme, setTheme } = useTheme()
+export function useThemePreference() {
+  const { preference, setTheme } = useTheme()
   const { isAuthenticated, authMode, refreshUser } = useAuth()
 
+  const pendingSave = useRef(Promise.resolve())
+
   const persist = useCallback(
-    async (next: Theme): Promise<void> => {
+    (next: ThemePreference): void => {
       if (authMode === 'none' || !isAuthenticated) return
-      try {
+      // A quick cycle must not let an older request finish after the latest
+      // selection or refresh the account with an intermediate preference.
+      const save = pendingSave.current.then(async () => {
         await api.put('/auth/me', { theme: next })
-        await refreshUser()
-      } catch {
+        if (pendingSave.current === save) await refreshUser()
+      }).catch(() => {
         // Local apply already happened; account sync is best-effort.
-      }
+      })
+      pendingSave.current = save
     },
     [authMode, isAuthenticated, refreshUser],
   )
 
   const setThemePreference = useCallback(
-    (next: Theme): void => {
+    (next: ThemePreference): void => {
       setTheme(next)
-      void persist(next)
+      persist(next)
     },
     [setTheme, persist],
   )
 
   const toggleThemePreference = useCallback((): void => {
-    setThemePreference(theme === 'dark' ? 'light' : 'dark')
-  }, [theme, setThemePreference])
+    setThemePreference(nextTheme(preference))
+  }, [preference, setThemePreference])
 
-  return { theme, setTheme: setThemePreference, toggleTheme: toggleThemePreference }
+  return { preference, setTheme: setThemePreference, toggleTheme: toggleThemePreference }
 }

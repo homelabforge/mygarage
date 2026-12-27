@@ -7,11 +7,11 @@ const h = vi.hoisted(() => ({
     refreshPublicSettings: vi.fn(),
     householdTimeZone: null,
   put: vi.fn(),
-  state: { theme: 'dark' as 'dark' | 'light', authed: true, authMode: 'local' as string },
+  state: { theme: 'dark' as 'dark' | 'light' | 'system', authed: true, authMode: 'local' as string },
 }))
 
 vi.mock('../../contexts/ThemeContext', () => ({
-  useTheme: () => ({ theme: h.state.theme, setTheme: h.setTheme }),
+  useTheme: () => ({ preference: h.state.theme, setTheme: h.setTheme }),
 }))
 vi.mock('../../contexts/AuthContext', () => ({
   useAuth: () => ({
@@ -46,6 +46,24 @@ describe('useThemePreference', () => {
     act(() => result.current.toggleTheme())
     expect(h.setTheme.mock.calls).toStrictEqual([['light']])
     await waitFor(() => expect(h.put.mock.calls).toStrictEqual([['/auth/me', { theme: 'light' }]]))
+  })
+
+  it('serializes rapid selections, including System, and refreshes only the latest', async () => {
+    let finishFirst!: () => void
+    h.put.mockImplementationOnce(() => new Promise<void>((resolve) => { finishFirst = resolve }))
+    const { result } = renderHook(() => useThemePreference())
+    act(() => {
+      result.current.setTheme('light')
+      result.current.setTheme('system')
+    })
+    expect(h.setTheme.mock.calls).toStrictEqual([['light'], ['system']])
+    await waitFor(() => expect(h.put).toHaveBeenCalledTimes(1))
+    finishFirst()
+    await waitFor(() => expect(h.refreshUser).toHaveBeenCalledTimes(1))
+    expect(h.put.mock.calls).toStrictEqual([
+      ['/auth/me', { theme: 'light' }],
+      ['/auth/me', { theme: 'system' }],
+    ])
   })
 
   it('does NOT persist when unauthenticated (local-only path)', () => {

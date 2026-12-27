@@ -1,6 +1,16 @@
-import React, { createContext, useContext, useState, useLayoutEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useLayoutEffect, useCallback, useSyncExternalStore } from 'react';
 
-type Theme = 'light' | 'dark';
+import { isThemePreference, nextTheme, SYSTEM_THEME_QUERY, type Theme, type ThemePreference } from '../constants/theme';
+
+function subscribeToSystemTheme(onChange: () => void): () => void {
+  const media = window.matchMedia?.(SYSTEM_THEME_QUERY);
+  media?.addEventListener('change', onChange);
+  return () => media?.removeEventListener('change', onChange);
+}
+
+function readSystemTheme(): Theme {
+  return window.matchMedia?.(SYSTEM_THEME_QUERY).matches === false ? 'light' : 'dark';
+}
 
 /** Opaque form of --color-nav per theme (design §4.4 / §4.10). The browser
  *  status bar wants a solid colour; jsdom cannot resolve the @theme rgba(), so
@@ -12,8 +22,9 @@ const NAV_THEME_COLOR: Record<Theme, string> = {
 
 interface ThemeContextType {
   theme: Theme;
+  preference: ThemePreference;
   toggleTheme: () => void;
-  setTheme: (theme: Theme) => void;
+  setTheme: (theme: ThemePreference) => void;
 }
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
@@ -33,10 +44,10 @@ interface ThemeProviderProps {
 /** Read the localStorage theme seed. The index.html bootstrap has already
  *  applied the matching class before first paint, so this only mirrors that
  *  seed into React state — no fetch, no flash. */
-function readStoredTheme(): Theme {
+function readStoredTheme(): ThemePreference {
   try {
     const stored = localStorage.getItem('theme');
-    return stored === 'light' || stored === 'dark' ? stored : 'dark';
+    return isThemePreference(stored) ? stored : 'dark';
   } catch {
     return 'dark';
   }
@@ -48,7 +59,9 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({ children }) => {
   // accent architecture, ThemeProvider stays auth-agnostic (it mounts outside
   // AuthProvider) and handles only the local apply + localStorage. The account
   // write (PUT /auth/me) lives in useThemePreference at the toggle sites.
-  const [theme, setThemeState] = useState<Theme>(readStoredTheme);
+  const [preference, setPreference] = useState(readStoredTheme);
+  const systemTheme = useSyncExternalStore(subscribeToSystemTheme, readSystemTheme);
+  const theme = preference === 'system' ? systemTheme : preference;
 
   const applyTheme = useCallback((newTheme: Theme) => {
     const html = document.documentElement;
@@ -73,17 +86,21 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({ children }) => {
     applyTheme(theme);
   }, [theme, applyTheme]);
 
-  const setTheme = useCallback((newTheme: Theme) => {
-    setThemeState(newTheme);
-    localStorage.setItem('theme', newTheme);
+  const setTheme = useCallback((newTheme: ThemePreference) => {
+    setPreference(newTheme);
+    try {
+      localStorage.setItem('theme', newTheme);
+    } catch {
+      // An unavailable storage API must not prevent changing the current theme.
+    }
   }, []);
 
   const toggleTheme = useCallback(() => {
-    setTheme(theme === 'dark' ? 'light' : 'dark');
-  }, [theme, setTheme]);
+    setTheme(nextTheme(preference));
+  }, [preference, setTheme]);
 
   return (
-    <ThemeContext.Provider value={{ theme, toggleTheme, setTheme }}>
+    <ThemeContext.Provider value={{ theme, preference, toggleTheme, setTheme }}>
       {children}
     </ThemeContext.Provider>
   );

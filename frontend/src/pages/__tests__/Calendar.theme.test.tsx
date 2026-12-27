@@ -72,9 +72,9 @@ vi.mock('@/contexts/AuthContext', () => ({
 import CalendarPage, { EVENT_CALENDARS } from '../Calendar'
 
 function ThemeFlip(): ReactElement {
-  const { toggleTheme } = useTheme()
+  const { theme, setTheme } = useTheme()
   return (
-    <button type="button" onClick={toggleTheme}>
+    <button type="button" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>
       flip theme
     </button>
   )
