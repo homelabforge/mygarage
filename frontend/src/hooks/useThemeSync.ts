@@ -2,16 +2,17 @@
  * Applies the authenticated user's saved theme preference to the ThemeContext.
  *
  * The server→client half of per-account theme persistence (the write half lives
- * in useThemePreference, which PUTs /auth/me then refreshUser()). Precedence
- * mirrors useAccentSync / useLanguageSync: the DB preference wins over the
- * localStorage seed ThemeProvider starts from, and NULL ("never picked") leaves
- * the local seed untouched.
+ * in useThemePreference, which PUTs /auth/me and applies only the latest
+ * saved theme from the reply). Precedence mirrors useAccentSync /
+ * useLanguageSync: the DB preference wins over the localStorage seed
+ * ThemeProvider starts from, and NULL ("never picked") leaves it untouched.
  *
  * Deliberately depends ONLY on `user.theme`, not on the current `theme`: it
  * re-applies when the DB value changes (login, refreshUser) and stays quiet
- * while the user toggles locally — so it never fights a fresh selection during
- * the window before refreshUser() lands. Applying the same value twice is a
- * no-op (setTheme is idempotent) and never triggers a write (setTheme is local).
+ * while the user toggles locally. Only the latest queued save publishes its
+ * reply to the account, so earlier saves cannot restore an outdated choice.
+ * Applying the same value twice is a no-op (setTheme is idempotent) and never
+ * triggers a write (setTheme is local).
  *
  * Mount under both ThemeProvider and AuthProvider (see App.tsx).
  */

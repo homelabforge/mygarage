@@ -9,8 +9,8 @@
  *
  * Must be used INSIDE AuthProvider (ThemeProvider itself sits outside it, so
  * ThemeContext stays auth-agnostic — the DB read lives in useThemeSync and the
- * DB write lives here). Use this at every theme-toggle site (RightCluster,
- * Settings) instead of the raw useTheme setters.
+ * DB write lives here). RightCluster uses this instead of the raw useTheme
+ * setters.
  */
 import { useCallback, useRef } from 'react'
 import api from '../services/api'
@@ -18,10 +18,13 @@ import { useTheme } from '../contexts/ThemeContext'
 import { useAuth } from '../contexts/AuthContext'
 
 import { nextTheme, type ThemePreference } from '../constants/theme'
+import type { components } from '../types/api.generated'
+
+type User = components['schemas']['UserResponse']
 
 export function useThemePreference() {
   const { preference, setTheme } = useTheme()
-  const { isAuthenticated, authMode, refreshUser } = useAuth()
+  const { isAuthenticated, authMode, applySaved } = useAuth()
 
   const pendingSave = useRef(Promise.resolve())
 
@@ -29,16 +32,17 @@ export function useThemePreference() {
     (next: ThemePreference): void => {
       if (authMode === 'none' || !isAuthenticated) return
       // A quick cycle must not let an older request finish after the latest
-      // selection or refresh the account with an intermediate preference.
+      // selection or publish an intermediate preference. The PUT reply avoids a
+      // separate reload that could land after another local selection.
       const save = pendingSave.current.then(async () => {
-        await api.put('/auth/me', { theme: next })
-        if (pendingSave.current === save) await refreshUser()
+        const { data } = await api.put<User>('/auth/me', { theme: next })
+        if (pendingSave.current === save) applySaved(data, 'theme')
       }).catch(() => {
         // Local apply already happened; account sync is best-effort.
       })
       pendingSave.current = save
     },
-    [authMode, isAuthenticated, refreshUser],
+    [authMode, isAuthenticated, applySaved],
   )
 
   const setThemePreference = useCallback(

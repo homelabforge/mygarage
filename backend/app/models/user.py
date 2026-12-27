@@ -120,14 +120,14 @@ class User(Base):
         String(20), nullable=True
     )  # one of the six keys in frontend src/constants/accents.ts
 
-    # UI light/dark theme (per-account). Same nullable semantics as accent_color:
+    # UI theme preference (per-account). Same nullable semantics as accent_color:
     # NULL = the user has never explicitly picked a theme, so the client's
     # localStorage seed / default wins and useThemeSync must NOT override it. A
-    # non-null value ('light' or 'dark') is an explicit choice that syncs across
+    # non-null value ('light', 'dark', or 'system') is a choice that syncs across
     # devices. The frontend also mirrors this to localStorage for instant apply.
     theme: Mapped[str | None] = mapped_column(
         String(10), nullable=True
-    )  # 'light' or 'dark' (see frontend src/contexts/ThemeContext.tsx)
+    )  # 'light', 'dark', or 'system' (see frontend src/constants/theme.ts)
 
     # The order this person's dashboard opens in (migration 120). The sort menu
     # overrides it for the rest of a browser tab's session.

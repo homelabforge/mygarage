@@ -27,7 +27,7 @@ describe('useThemeSync', () => {
     expect(setTheme).not.toHaveBeenCalled()
   })
 
-  it('ignores a theme outside the light/dark set', () => {
+  it('ignores a theme outside the supported set', () => {
     user = { theme: 'solarized' }
     renderHook(() => useThemeSync())
     expect(setTheme).not.toHaveBeenCalled()

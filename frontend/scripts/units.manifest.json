@@ -3965,14 +3965,14 @@
     {
       "path": "src/hooks/useThemePreference.ts",
       "disposition": "no unit behaviour",
-      "digest": "2fa4bdb1347e4d81089a0493a714e4efdacdd15eda1649fd062901fe6cee14de",
-      "reason": "no unit behaviour: dispositioned under the CORRECTED scan: every unit stem, token, quantity name and canonical field suffix this codebase uses, matched case-insensitively with NO word boundary. The earlier word-boundary version was a floor (it called AnalyticsHelpModal.tsx clean while it renders \"Average MPG:\" to every user) and it was superseded before any disposition in this file was written. This file matched NONE of them. 2026-12-27 (system appearance): Cycles appearance preferences and serializes account preference writes. No quantity or unit handling."
+      "digest": "b62a27f4ef98ff4c1534322c13d7d295cace2a72f185faa9b4225179b12b23ed",
+      "reason": "no unit behaviour: dispositioned under the CORRECTED scan: every unit stem, token, quantity name and canonical field suffix this codebase uses, matched case-insensitively with NO word boundary. The earlier word-boundary version was a floor (it called AnalyticsHelpModal.tsx clean while it renders \"Average MPG:\" to every user) and it was superseded before any disposition in this file was written. This file matched NONE of them. 2026-12-27 (system appearance): Cycles appearance preferences and serializes account preference writes. No quantity or unit handling. 2026-12-27 (system appearance review): Uses the latest PUT reply to update the saved appearance preference without a reload race. No quantities or unit handling."
     },
     {
       "path": "src/hooks/useThemeSync.ts",
       "disposition": "no unit behaviour",
-      "digest": "bf8430f116ffee694d7cd466a77a30305e03445cc5d1514506cda4a828a9be0c",
-      "reason": "no unit behaviour: dispositioned under the CORRECTED scan: every unit stem, token, quantity name and canonical field suffix this codebase uses, matched case-insensitively with NO word boundary. The earlier word-boundary version was a floor (it called AnalyticsHelpModal.tsx clean while it renders \"Average MPG:\" to every user) and it was superseded before any disposition in this file was written. This file matched NONE of them. 2026-12-27 (system appearance): Accepts the system appearance preference from the account. No quantity or unit handling."
+      "digest": "c24702e8200a386f8e7cef03d0708ca8acb599830242d981c34b8f970aee5f58",
+      "reason": "no unit behaviour: dispositioned under the CORRECTED scan: every unit stem, token, quantity name and canonical field suffix this codebase uses, matched case-insensitively with NO word boundary. The earlier word-boundary version was a floor (it called AnalyticsHelpModal.tsx clean while it renders \"Average MPG:\" to every user) and it was superseded before any disposition in this file was written. This file matched NONE of them. 2026-12-27 (system appearance): Accepts the system appearance preference from the account. No quantity or unit handling. 2026-12-27 (system appearance review): Documents the latest-reply preference synchronization. No unit behavior."
     },
     {
       "path": "src/hooks/useTimeFormat.ts",

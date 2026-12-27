@@ -3,9 +3,7 @@ import { renderHook, act, waitFor } from '@testing-library/react'
 
 const h = vi.hoisted(() => ({
   setTheme: vi.fn(),
-  refreshUser: vi.fn(),
-    refreshPublicSettings: vi.fn(),
-    householdTimeZone: null,
+  applySaved: vi.fn(),
   put: vi.fn(),
   state: { theme: 'dark' as 'dark' | 'light' | 'system', authed: true, authMode: 'local' as string },
 }))
@@ -17,7 +15,7 @@ vi.mock('../../contexts/AuthContext', () => ({
   useAuth: () => ({
     isAuthenticated: h.state.authed,
     authMode: h.state.authMode,
-    refreshUser: h.refreshUser,
+    applySaved: h.applySaved,
   }),
 }))
 vi.mock('../../services/api', () => ({ default: { put: h.put } }))
@@ -27,7 +25,7 @@ import { useThemePreference } from '../useThemePreference'
 beforeEach(() => {
   vi.clearAllMocks()
   h.state = { theme: 'dark', authed: true, authMode: 'local' }
-  h.put.mockResolvedValue({})
+  h.put.mockImplementation(async (_path: string, payload: { theme: string }) => ({ data: { id: 1, theme: payload.theme } }))
 })
 
 describe('useThemePreference', () => {
@@ -37,7 +35,7 @@ describe('useThemePreference', () => {
     expect(h.setTheme.mock.calls).toStrictEqual([['light']])
     await waitFor(() => expect(h.put).toHaveBeenCalled())
     expect(h.put.mock.calls).toStrictEqual([['/auth/me', { theme: 'light' }]])
-    await waitFor(() => expect(h.refreshUser).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(h.applySaved).toHaveBeenCalledExactlyOnceWith({ id: 1, theme: 'light' }, 'theme'))
   })
 
   it('toggle flips the current theme and persists it', async () => {
@@ -48,9 +46,9 @@ describe('useThemePreference', () => {
     await waitFor(() => expect(h.put.mock.calls).toStrictEqual([['/auth/me', { theme: 'light' }]]))
   })
 
-  it('serializes rapid selections, including System, and refreshes only the latest', async () => {
-    let finishFirst!: () => void
-    h.put.mockImplementationOnce(() => new Promise<void>((resolve) => { finishFirst = resolve }))
+  it('serializes rapid selections, including System, and applies only the latest reply', async () => {
+    let finishFirst!: (reply: { data: { id: number; theme: string } }) => void
+    h.put.mockImplementationOnce(() => new Promise<{ data: { id: number; theme: string } }>((resolve) => { finishFirst = resolve }))
     const { result } = renderHook(() => useThemePreference())
     act(() => {
       result.current.setTheme('light')
@@ -58,8 +56,8 @@ describe('useThemePreference', () => {
     })
     expect(h.setTheme.mock.calls).toStrictEqual([['light'], ['system']])
     await waitFor(() => expect(h.put).toHaveBeenCalledTimes(1))
-    finishFirst()
-    await waitFor(() => expect(h.refreshUser).toHaveBeenCalledTimes(1))
+    finishFirst({ data: { id: 1, theme: 'light' } })
+    await waitFor(() => expect(h.applySaved).toHaveBeenCalledExactlyOnceWith({ id: 1, theme: 'system' }, 'theme'))
     expect(h.put.mock.calls).toStrictEqual([
       ['/auth/me', { theme: 'light' }],
       ['/auth/me', { theme: 'system' }],
@@ -72,7 +70,7 @@ describe('useThemePreference', () => {
     act(() => result.current.setTheme('light'))
     expect(h.setTheme.mock.calls).toStrictEqual([['light']])
     expect(h.put).not.toHaveBeenCalled()
-    expect(h.refreshUser).not.toHaveBeenCalled()
+    expect(h.applySaved).not.toHaveBeenCalled()
   })
 
   it('does NOT persist when auth is disabled (authMode none)', () => {
@@ -89,7 +87,7 @@ describe('useThemePreference', () => {
     act(() => result.current.setTheme('light'))
     expect(h.setTheme.mock.calls).toStrictEqual([['light']])
     await waitFor(() => expect(h.put).toHaveBeenCalled())
-    // Best-effort: the failure is swallowed, so refreshUser is never reached.
-    expect(h.refreshUser).not.toHaveBeenCalled()
+    // Best-effort: the failure is swallowed, so applySaved is never reached.
+    expect(h.applySaved).not.toHaveBeenCalled()
   })
 })
