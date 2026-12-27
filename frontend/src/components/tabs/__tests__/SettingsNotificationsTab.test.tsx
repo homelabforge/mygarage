@@ -14,12 +14,8 @@ vi.mock('@/services/api', () => ({
 const toast = vi.hoisted(() => ({ loading: vi.fn(() => 'toast-id'), success: vi.fn(), error: vi.fn() }))
 vi.mock('sonner', () => ({ toast }))
 
-// The global setup mock (src/__tests__/setup.ts) hands back a brand-new `t`
-// function on every useTranslation() call. SettingsNotificationsTab's
-// loadSettings is a useCallback keyed on [t], so an ever-changing `t`
-// identity re-fires the mount effect on every render — an infinite
-// load-settings loop in tests only (real react-i18next memoizes `t`). Pin a
-// stable reference here so the component behaves like it does in production.
+// One stable `t` for the file. A new one, like a language change brings, no
+// longer reloads the tab; SettingsTabs.newTranslator.test.tsx covers that.
 vi.mock('react-i18next', () => {
   const stableT = (key: string) => key
   return {
@@ -164,6 +160,23 @@ describe('SettingsNotificationsTab — Telegram fuel commands', () => {
     const [url, body] = mockedApi.post.mock.calls.at(-1) as [string, { settings: Record<string, string> }]
     expect(url).toBe('/settings/batch')
     expect(body.settings.telegram_inbound_enabled).toBe('false')
+  })
+})
+
+describe('SettingsNotificationsTab: the settings load error', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  // Regression guard: the only thing that says the settings never came.
+  it('says so when GET /settings fails', async () => {
+    mockedApi.get.mockImplementation(async (url: string) => {
+      if (url === '/notifications/telegram/fuel-commands') return { data: FUEL_STATUS }
+      throw new Error('down')
+    })
+    renderTab()
+
+    expect(await screen.findByText('notifications.loadError')).toBeInTheDocument()
   })
 })
 

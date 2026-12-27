@@ -11,6 +11,7 @@ import type { CoverageFormData, InsuranceFormData } from '../../schemas/insuranc
 import type { CoverageKey } from '../../types/insurance'
 import { COVERAGES, coverageLayout, coverageSlots } from '../../constants/insuranceCoverages'
 import { Button, Checkbox, Field, NumberInput, registerDecimal } from '../ui'
+import { useCurrencyDigits } from '../../hooks/useCurrencyDigits'
 
 type CoveragesPath = `vehicles.${number}.coverages`
 type CoverageErrors = NonNullable<
@@ -67,6 +68,7 @@ export default function CoverageEditor({
   preferredKeys,
 }: CoverageEditorProps) {
   const { t } = useTranslation('forms')
+  const moneyDigits = useCurrencyDigits()
   const rows = (useWatch({ control, name }) ?? []) as CoverageFormData[]
   const { shown, more } = coverageLayout(preferredKeys)
   const positionOf = new Map(rows.map((row, position) => [row?.coverage_key, position]))
@@ -128,7 +130,10 @@ export default function CoverageEditor({
                 <Field key={slotName} id={id} label={t(slot.labelKey)} error={error}>
                   <NumberInput
                     id={id}
-                    {...registerDecimal(register, `${name}.${position}.${slotName}`)}
+                    {...registerDecimal(register, `${name}.${position}.${slotName}`, {
+                      // Days aren't money, so a count slot stays as stored.
+                      minFractionDigits: slot.kind === 'money' ? moneyDigits : undefined,
+                    })}
                     invalid={!!error}
                     disabled={disabled}
                   />

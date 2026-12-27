@@ -10,7 +10,9 @@ vi.mock('../../hooks/queries/useSpotRentals', () => ({
   useCreateSpotRental: () => ({ mutateAsync: createMutateAsync }),
   useUpdateSpotRental: () => ({ mutateAsync: updateMutateAsync }),
 }))
-vi.mock('../../hooks/useCurrencyPreference', () => ({ useCurrencyPreference: () => ({ currencyCode: 'USD', locale: 'en-US', formatCurrency: vi.fn(), symbol: '$' }) }))
+// Mutable so the yen row can switch the currency.
+const currency = vi.hoisted(() => ({ code: 'USD' }))
+vi.mock('../../hooks/useCurrencyPreference', () => ({ useCurrencyPreference: () => ({ currencyCode: currency.code, locale: 'en-US', formatCurrency: vi.fn(), symbol: '$' }) }))
 vi.mock('../../services/api', () => ({
   default: {
     post: vi.fn().mockResolvedValue({ data: {} }),
@@ -21,7 +23,10 @@ vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
 import SpotRentalForm from '../SpotRentalForm'
 
-beforeEach(() => vi.clearAllMocks())
+beforeEach(() => {
+  vi.clearAllMocks()
+  currency.code = 'USD'
+})
 
 // Ten nights at 45: the stored total is 450, not one night's rate.
 const tenNights = (over: Record<string, unknown> = {}): SpotRental => ({
@@ -159,5 +164,62 @@ describe('SpotRentalForm create: the nightly suggestion covers the stay', () => 
     await save(user, 'common:create')
     await waitFor(() => expect(createMutateAsync).toHaveBeenCalledTimes(1))
     expect(createMutateAsync.mock.calls[0][0]).toMatchObject({ nightly_rate: 45, total_cost: 45 })
+  })
+})
+
+describe("SpotRentalForm: money the app writes shows the currency's decimals", () => {
+  const shown = (): string[] =>
+    ['rate_amount', 'electric', 'water', 'waste', 'total_cost'].map(
+      (id) => (document.getElementById(id) as HTMLInputElement).value,
+    )
+
+  it('an edit shows the nightly rate, electric and total with their cents, and the untouched Update sends the stored numbers', async () => {
+    const user = userEvent.setup()
+    render(
+      <SpotRentalForm vin="V1" rental={tenNights({ electric: '12.5', total_cost: '462.5' })} onClose={vi.fn()} onSuccess={vi.fn()} />,
+    )
+    expect(document.getElementById('rate_amount')).toHaveValue('45.00')
+    expect(document.getElementById('electric')).toHaveValue('12.50')
+    expect(document.getElementById('total_cost')).toHaveValue('462.50')
+
+    await save(user)
+    expect(await posted()).toMatchObject({
+      nightly_rate: 45,
+      weekly_rate: null,
+      monthly_rate: null,
+      electric: 12.5,
+      water: null,
+      waste: null,
+      total_cost: 462.5,
+    })
+  })
+
+  // Every box in both currencies, so a box that loses its digits or gets a fixed count fails a row.
+  // The JPY row is a guard: main shows it the same, but a box stuck at 2 places doesn't.
+  it.each([
+    ['USD', ['45', '12.5', '8', '5', '475.5'], ['45.00', '12.50', '8.00', '5.00', '475.50']],
+    ['JPY', ['4500', '1200', '800', '500', '47500'], ['4500', '1200', '800', '500', '47500']],
+  ])("%s: every amount shows the currency's decimals, and the untouched Update sends the stored numbers", async (code, stored, expected) => {
+    currency.code = code
+    const [nightly_rate, electric, water, waste, total_cost] = stored
+    const user = userEvent.setup()
+    render(
+      <SpotRentalForm
+        vin="V1"
+        rental={tenNights({ nightly_rate, electric, water, waste, total_cost })}
+        onClose={vi.fn()}
+        onSuccess={vi.fn()}
+      />,
+    )
+    expect(shown()).toEqual(expected)
+
+    await save(user)
+    expect(await posted()).toMatchObject({
+      nightly_rate: Number(nightly_rate),
+      electric: Number(electric),
+      water: Number(water),
+      waste: Number(waste),
+      total_cost: Number(total_cost),
+    })
   })
 })

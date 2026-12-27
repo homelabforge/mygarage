@@ -31,6 +31,7 @@ vi.mock('../../hooks/queries/usePropaneRecords', () => ({
   useUpdatePropaneRecord: () => ({ mutateAsync: updateMock }),
 }))
 vi.mock('../../hooks/useCurrencySymbol', () => ({ useCurrencySymbol: () => '$' }))
+vi.mock('../../hooks/useCurrencyDigits', () => ({ useCurrencyDigits: () => 2 }))
 
 // `system` is DERIVED from `units`, exactly as the real hook derives it. A mock
 // pinning it to a literal could not express the disagreement these cases exist

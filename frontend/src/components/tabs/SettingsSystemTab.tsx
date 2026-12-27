@@ -75,6 +75,9 @@ export default function SettingsSystemTab() {
   const [switchingMode, setSwitchingMode] = useState(false)
   const [oidcConfig, setOidcConfig] = useState<OIDCAdminConfigResponse | null>(null)
   const shownMode: AuthMode = viewedMode ?? savedAuthMode
+  // One way into Family Management at a time. The Local panel's button only shows
+  // while the Family Management card is hidden, so with sign-in off it's still the way in.
+  const familyCardShown = isAdmin && (savedAuthMode === 'local' || savedAuthMode === 'oidc')
   const [loadedFormData, setLoadedFormData] = useState<typeof formData | null>(null)
   // The server's own default zone, known only when the page loaded with no zone
   // stored (the zone in effect then IS the default). With a stored zone it
@@ -748,7 +751,7 @@ export default function SettingsSystemTab() {
       )}
 
       {/* Family Management Card */}
-      {isAdmin && (savedAuthMode === 'local' || savedAuthMode === 'oidc') && (
+      {familyCardShown && (
         <div className="bg-garage-surface rounded-lg border border-garage-border p-6 space-y-6">
           <div className="flex items-start gap-3">
             <Users className="w-6 h-6 text-(--accent-fg) mt-1" />
@@ -864,12 +867,14 @@ export default function SettingsSystemTab() {
                         ? t('auth.localConfigured')
                         : t('auth.localDescription')}
                     </p>
-                    <button
-                      onClick={() => setShowFamilyManagement(true)}
-                      className="mt-3 inline-flex items-center gap-2 px-4 py-2 bg-primary text-(--accent-on-solid) rounded-lg hover:bg-primary/90 transition-colors text-sm font-medium"
-                    >
-                      {t('auth.manageAuth')}
-                    </button>
+                    {!familyCardShown && (
+                      <button
+                        onClick={() => setShowFamilyManagement(true)}
+                        className="mt-3 inline-flex items-center gap-2 px-4 py-2 bg-primary text-(--accent-on-solid) rounded-lg hover:bg-primary/90 transition-colors text-sm font-medium"
+                      >
+                        {t('auth.manageAuth')}
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>

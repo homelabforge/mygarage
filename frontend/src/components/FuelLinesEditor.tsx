@@ -26,7 +26,7 @@ import type { FuelLineIn, FuelLineOut } from '../types/fuel'
 import type { UnitSet } from '../types/units'
 import {
   canonicalFromPriceField,
-  priceFieldDecimals,
+  priceBoxDigits,
   readNumber,
   seedPriceField,
   toLitersWirePrecision,
@@ -35,7 +35,9 @@ import {
 import { canonicalFromUnitField, seedUnitField, type QuantityFormat, type UnitFieldOrigin } from '../utils/unitFormat'
 import { lineGross, netFromGross, pricePerLitre, pumpTotal, sumCents, sumLitres } from '../utils/fuelLineMoney'
 import { scaled } from '../utils/exactDecimal'
+import { paddedDigits } from '../utils/decimalInput'
 import { useCurrencyPreference } from '../hooks/useCurrencyPreference'
+import { useCurrencyDigits } from '../hooks/useCurrencyDigits'
 import { useOnUserEdit } from '../hooks/useOnUserEdit'
 import CurrencyInput from './common/CurrencyInput'
 import { Button, Field, IconButton, NumberInput, Select, registerDecimal } from './ui'
@@ -326,6 +328,7 @@ export default function FuelLinesEditor({
 }: FuelLinesEditorProps) {
   const { t } = useTranslation('forms')
   const { formatCurrency } = useCurrencyPreference()
+  const moneyDigits = useCurrencyDigits()
   const [askingFuel, setAskingFuel] = useState(false)
   const { lines: live, rebate } = useLiveSummary(subscribe, getValues)
   const priceLabel = `${t('fuel.pricePer')} ${volumeUnit}`
@@ -340,7 +343,10 @@ export default function FuelLinesEditor({
   const gross = sumCents(live.flatMap((line) => lineGross(line) ?? []))
   const perLitre = pricePerLitre(gross, litres)
   const shownPrice = perLitre === undefined ? undefined : readNumber(seedPriceField(perLitre, units, 'per_volume').display)
-  const priceDigits = priceFieldDecimals(units, 'per_volume')
+  // A line's price box pads to this, and the price figures read like it: their own places, padded up to this, never rounded.
+  const priceDigits = priceBoxDigits('per_volume', moneyDigits)
+  const formatPrice = (price: number | undefined): string =>
+    formatCurrency(price, { fractionDigits: price === undefined ? undefined : paddedDigits(price, priceDigits), zeroIsValid: true })
   const lineFuelLabel = (fuel: unknown): string | null =>
     fuel === 'e85' ? t('fuel.fuelTypes.e85') : fuel === 'gasoline' ? t('fuel.fuelTypes.gasoline') : null
 
@@ -361,7 +367,7 @@ export default function FuelLinesEditor({
           <div>
             <dt className="text-xs text-text-mute">{priceLabel}</dt>
             <dd id="fuel-lines-price" className="text-sm font-medium text-text">
-              {formatCurrency(shownPrice, { fractionDigits: priceDigits, zeroIsValid: true })}
+              {formatPrice(shownPrice)}
             </dd>
           </div>
         </dl>
@@ -416,7 +422,7 @@ export default function FuelLinesEditor({
               <div>
                 <dt className="text-xs text-text-mute">{priceLabel}</dt>
                 <dd className="text-sm text-text">
-                  {formatCurrency(readNumber(line?.price_per_unit), { fractionDigits: priceDigits, zeroIsValid: true })}
+                  {formatPrice(readNumber(line?.price_per_unit))}
                 </dd>
               </div>
               <div>
@@ -484,7 +490,7 @@ export default function FuelLinesEditor({
               <Field id={id('price_per_unit')} label={priceLabel} error={rowErrors?.price_per_unit}>
                 <CurrencyInput
                   id={id('price_per_unit')}
-                  {...registerDecimal(register, `lines.${index}.price_per_unit`)}
+                  {...registerDecimal(register, `lines.${index}.price_per_unit`, { minFractionDigits: priceDigits })}
                   invalid={!!rowErrors?.price_per_unit}
                   readOnly={!editable}
                   disabled={disabled}
@@ -493,7 +499,7 @@ export default function FuelLinesEditor({
               <Field id={id('cost')} label={t('common:totalCost')} error={rowErrors?.cost}>
                 <CurrencyInput
                   id={id('cost')}
-                  {...registerDecimal(register, `lines.${index}.cost`)}
+                  {...registerDecimal(register, `lines.${index}.cost`, { minFractionDigits: moneyDigits })}
                   invalid={!!rowErrors?.cost}
                   readOnly={!editable}
                   disabled={disabled}

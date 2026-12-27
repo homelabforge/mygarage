@@ -96,7 +96,7 @@ afterEach(() => {
 })
 
 describe('FuelRecordForm: the station price on a range-extender', () => {
-  it('comma: the pump price goes in the box as "1,8" and saves 1.8 (#332)', async () => {
+  it('comma: the pump price goes in the box as "1,800" and saves 1.8 (#332)', async () => {
     setActiveDecimalSeparator('comma')
     const stored = {
       id: 3, vin: VIN, date: '2026-01-05', odometer_km: 1000, liters: 30,
@@ -105,7 +105,7 @@ describe('FuelRecordForm: the station price on a range-extender', () => {
     render(<FuelRecordForm vin={VIN} onClose={vi.fn()} onSuccess={vi.fn()} record={stored as never} />)
     await waitFor(() => expect(document.getElementById('kwh')).not.toBeNull())
     fireEvent.click(await screen.findByRole('button', { name: 'fuel.pricesUseThisPrice' }))
-    expect(document.getElementById('price_per_unit')).toHaveValue('1,8')
+    expect(document.getElementById('price_per_unit')).toHaveValue('1,800')
     fireEvent.submit(drawerForm())
 
     await waitFor(() => expect(mockedApiPut).toHaveBeenCalled())
@@ -113,7 +113,7 @@ describe('FuelRecordForm: the station price on a range-extender', () => {
   })
 
   it('comma: a three-decimal pump price goes in as "1,779", survives a blur, and saves 1.779 (#332)', async () => {
-    // 1.80 reads the same under either mark; 1.779 is the one a wrong mark makes 1779.
+    // 1.80 only gets its third place from padding; 1.779 has three of its own, and a wrong mark makes it 1779.
     pump.price = '1.779'
     setActiveDecimalSeparator('comma')
     const stored = {

@@ -10,6 +10,7 @@ import { Button, Field, Input, NumberInput, Select, Textarea, registerDecimal } 
 import type { FinancingRecord, FinancingRecordCreate, FinancingRecordUpdate } from '../types/financing'
 import { makeFinancingRecordSchema, type FinancingRecordFormData, FINANCING_CATEGORIES } from '../schemas/financing'
 import { useCreateFinancingRecord, useUpdateFinancingRecord } from '../hooks/queries/useFinancingRecords'
+import { useCurrencyDigits } from '../hooks/useCurrencyDigits'
 import { formatDateForInput } from '../utils/dateUtils'
 import { applyServerErrors } from '../utils/apiFormErrors'
 import { actionErrorMessage } from '../utils/httpErrorHandler'
@@ -27,6 +28,7 @@ export default function FinancingRecordForm({ vin, record, onClose, onSuccess }:
   const [error, setError] = useState<string | null>(null)
   const createMutation = useCreateFinancingRecord(vin)
   const updateMutation = useUpdateFinancingRecord(vin)
+  const moneyDigits = useCurrencyDigits()
 
   const onSubmit = async (data: FinancingRecordFormData) => {
     setError(null)
@@ -133,7 +135,7 @@ export default function FinancingRecordForm({ vin, record, onClose, onSuccess }:
               <CurrencyInputPrefix />
               <NumberInput
                 id="amount"
-                {...registerDecimal(register, 'amount')}
+                {...registerDecimal(register, 'amount', { minFractionDigits: moneyDigits })}
                 placeholder="450.00"
                 invalid={!!errors.amount}
                 disabled={isSubmitting}

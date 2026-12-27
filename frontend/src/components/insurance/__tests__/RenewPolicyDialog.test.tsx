@@ -9,10 +9,16 @@ vi.mock('../../../hooks/queries/useInsuranceRecords', () => ({
   useRenewInsurancePolicy: () => ({ mutateAsync: renewMutateAsync }),
 }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+// Mutable so the yen test can take the digits down to 0.
+const currency = vi.hoisted(() => ({ digits: 2 }))
+vi.mock('../../../hooks/useCurrencyDigits', () => ({ useCurrencyDigits: () => currency.digits }))
 
 import RenewPolicyDialog from '../RenewPolicyDialog'
 
-beforeEach(() => vi.clearAllMocks())
+beforeEach(() => {
+  vi.clearAllMocks()
+  currency.digits = 2
+})
 
 const policy = {
   id: 7,
@@ -30,7 +36,7 @@ describe('RenewPolicyDialog', () => {
     expect(screen.getByLabelText('common:startDate *')).toHaveValue('2026-07-01')
     // 181 days after 2026-07-01, the length of the term being renewed.
     expect(screen.getByLabelText('common:endDate *')).toHaveValue('2026-12-29')
-    expect(screen.getByLabelText('insurance.newPremium')).toHaveValue('600')
+    expect(screen.getByLabelText('insurance.newPremium')).toHaveValue('600.00')
   })
 
   it('sends only what a renewal notice changes: the premium and the dates', async () => {
@@ -62,5 +68,22 @@ describe('RenewPolicyDialog', () => {
 
     expect(await screen.findByText('forms:insurance.endBeforeStart')).toBeInTheDocument()
     expect(renewMutateAsync).not.toHaveBeenCalled()
+  })
+
+  it('yen: a stored premium of 60000 shows no cents, and the untouched renewal sends 60000', async () => {
+    // Guard: main shows 60000 too, but a box stuck at 2 places doesn't.
+    currency.digits = 0
+    const user = userEvent.setup()
+    render(<RenewPolicyDialog policy={{ ...policy, premium_amount: '60000' }} onClose={vi.fn()} onSuccess={vi.fn()} />)
+    expect(screen.getByLabelText('insurance.newPremium')).toHaveValue('60000')
+    await user.click(screen.getByRole('button', { name: 'insurance.renewConfirm' }))
+
+    await waitFor(() => expect(renewMutateAsync).toHaveBeenCalledTimes(1))
+    expect(renewMutateAsync).toHaveBeenCalledWith({
+      id: 7,
+      start_date: '2026-07-01',
+      end_date: '2026-12-29',
+      premium_amount: 60000,
+    })
   })
 })

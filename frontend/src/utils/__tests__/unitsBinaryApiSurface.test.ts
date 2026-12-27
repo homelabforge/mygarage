@@ -574,17 +574,20 @@ describe('the binary conversion surface', () => {
     // through `formatPricePerUnit`, which hands back a formatted string, not a
     // number anybody could feed into a write.
     //
-    // Fuel lines (#344) added `priceFieldDecimals`, the places the price box
-    // shows. It hands back a count of digits, not a price, so there's nothing
-    // in it to post.
+    // Fuel lines (#344) added `priceFieldDecimals`, and money box decimals took
+    // it out again once the lines' price figures padded off `priceBoxDigits`.
     //
     // The final review's follow-up added `storedPriceBasis`, migration 084's
     // reading of a NULL basis. It hands back a basis name, not a number, so it
     // converts nothing.
+    //
+    // Money box decimals added `priceBoxDigits`, the places a price box pads a
+    // code-written price to. It hands back a count of digits, not a price, so
+    // there's nothing in it to post.
     expect(decimalSafeExports()).toEqual([
       'canonicalFromPriceField',
       'formatPricePerUnit',
-      'priceFieldDecimals',
+      'priceBoxDigits',
       'priceOverCanonicalMax',
       'readNumber',
       'seedPriceField',

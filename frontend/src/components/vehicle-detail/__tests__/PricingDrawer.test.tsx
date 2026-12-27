@@ -10,6 +10,9 @@ import type { Vehicle } from '../../../types/vehicle'
 vi.mock('../../../services/vehicleService', () => ({
   default: { update: vi.fn() },
 }))
+// Mutable so the yen test can take the digits down to 0.
+const currency = vi.hoisted(() => ({ digits: 2 }))
+vi.mock('../../../hooks/useCurrencyDigits', () => ({ useCurrencyDigits: () => currency.digits }))
 
 const mockedUpdate = vi.mocked(vehicleService).update
 
@@ -120,6 +123,15 @@ describe('PricingDrawer', () => {
     expect(screen.queryByText('common:validation.amount.negative')).toBeNull()
   })
 
+  // Regression guard: main shows it as stored too. Without the finite check it would show NaN.
+  it("a stored price that isn't a number shows as stored, and an untouched Save closes without a PUT", async () => {
+    const { onClose } = renderDrawer({ vehicle: { ...baseVehicle, purchase_price: 'n/a' } as unknown as Vehicle })
+    expect(screen.getByLabelText('edit.purchasePrice')).toHaveValue('n/a')
+    save()
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(mockedUpdate).not.toHaveBeenCalled()
+  })
+
   it('asks for 0 or more when the legacy negative price itself is edited', async () => {
     renderDrawer({ vehicle: { ...baseVehicle, purchase_price: '-5.00' } as unknown as Vehicle })
     fireEvent.change(screen.getByLabelText('edit.purchasePrice'), { target: { value: '-6' } })
@@ -211,5 +223,26 @@ describe('PricingDrawer under a comma', () => {
     save()
     await waitFor(() => expect(mockedUpdate).toHaveBeenCalledTimes(1))
     expect(mockedUpdate).toHaveBeenCalledWith('TEST0000000000001', { purchase_price: 16000.5 })
+  })
+})
+
+describe('PricingDrawer in a currency with no cents', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockedUpdate.mockResolvedValue(baseVehicle)
+  })
+  afterEach(() => {
+    currency.digits = 2
+  })
+
+  it('yen: the stored prices show no cents, and an untouched Save closes without a PUT', async () => {
+    currency.digits = 0
+    const { onClose } = renderDrawer()
+    expect(screen.getByLabelText('edit.purchasePrice')).toHaveValue('15000')
+    expect(screen.getByLabelText('detail.misc.basePrice')).toHaveValue('40000')
+
+    fireEvent.click(screen.getByRole('button', { name: 'common:save' }))
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(mockedUpdate).not.toHaveBeenCalled()
   })
 })

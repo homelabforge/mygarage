@@ -15,11 +15,13 @@ import { canonicalFromUnitField, formatAtPrecision, seedUnitField, type UnitFiel
 import {
   canonicalFromPriceField,
   LITERS_WIRE_DECIMALS,
+  priceBoxDigits,
   readNumber,
   seedPriceField,
   toLitersWirePrecision,
   type PriceFieldOrigin,
 } from '../utils/decimalSafe'
+import { useCurrencyDigits } from '../hooks/useCurrencyDigits'
 import { useOnUserEdit } from '../hooks/useOnUserEdit'
 import { formatDateForInput } from '../utils/dateUtils'
 import CurrencyInput from './common/CurrencyInput'
@@ -99,6 +101,7 @@ function PropaneRecordForm({
   // same token the field beside them is labelled and entered in.
   const { units } = useUnitPreference()
   const u = useUnitFormat()
+  const moneyDigits = useCurrencyDigits()
 
   /**
    * The canonical origin of the tank size, seeded once.
@@ -410,10 +413,11 @@ function PropaneRecordForm({
 
           <div className="grid grid-cols-2 gap-4">
             <Field id="price_per_unit" label={`${t('fuel.pricePer')} ${UnitFormatter.getVolumeUnit(units)}`} error={errors.price_per_unit}>
-              <CurrencyInput id="price_per_unit" {...registerDecimal(register, 'price_per_unit')} placeholder={VOLUME_EXAMPLES[units.volume].price} invalid={!!errors.price_per_unit} disabled={isSubmitting} />
+              {/* Padded on the basis the price was read under: a legacy per tank price reads like money until it's saved per volume. */}
+              <CurrencyInput id="price_per_unit" {...registerDecimal(register, 'price_per_unit', { minFractionDigits: priceBoxDigits(priceOrigin.basis, moneyDigits) })} placeholder={VOLUME_EXAMPLES[units.volume].price} invalid={!!errors.price_per_unit} disabled={isSubmitting} />
             </Field>
             <Field id="cost" label={t('common:totalCost')} error={errors.cost} hint={t('fuel.autoCalculatedHint')}>
-              <CurrencyInput id="cost" {...registerDecimal(register, 'cost')} placeholder="30.44" invalid={!!errors.cost} disabled={isSubmitting} />
+              <CurrencyInput id="cost" {...registerDecimal(register, 'cost', { minFractionDigits: moneyDigits })} placeholder="30.44" invalid={!!errors.cost} disabled={isSubmitting} />
             </Field>
           </div>
 

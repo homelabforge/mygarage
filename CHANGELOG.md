@@ -97,6 +97,9 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - Editing a fill-up's notes or other details, without changing its date or readings, no longer adds a second odometer reading when another fill-up shares its day.
 - Exports list a day's fill-ups in the order they were logged, so restoring a backup keeps the fuel economy of same-day fill-ups.
 - Saving a fill-up in gallons no longer stores a price kept without a unit at about a quarter of its value, and the fill-up list shows such prices per gallon.
+- Money boxes show the currency's decimals when the app fills them in: an edited fill-up's total reads 11.60, not 11.6, and a gallon price 3.100.
+- Settings > System shows one Family Management button at a time.
+- A setting changed while signed in, like Number Format, now reaches your other open tabs without a reload.
 
 ## [3.12.1] - 2026-12-15
 

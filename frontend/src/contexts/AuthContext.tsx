@@ -19,6 +19,7 @@ import { setHouseholdTimeZone } from '../constants/i18n'
 import { analyticsCacheOwner, type AnalyticsCacheOwner } from '../utils/analyticsCache'
 import { claimOfflineData, forgetOfflineData, ownsOfflineData, releaseOfflineData, watchOfflineOwner } from '../utils/offlineData'
 import { quickEntryRedirectKey } from '../utils/quickEntryFirst'
+import { PERSONAL_PREFS_SAVED_KEY } from '../utils/personalPrefsPing'
 
 /**
  * The user shape comes from the generated schema, not from a hand-maintained
@@ -555,6 +556,21 @@ export function AuthProvider({ children }: { children: ReactNode}) {
     return () => document.removeEventListener('visibilitychange', onVisibilityChange)
   }, [refreshPublicSettings])
 
+  // Another tab saved a preference. The ping names nobody, so the reload asks the
+  // server whose cookie this is, and loading stays false so open forms stay put.
+  // Refs, because a stale closure could still think nobody's signed in.
+  useEffect(() => {
+    const onStorage = (event: StorageEvent): void => {
+      if (event.key !== PERSONAL_PREFS_SAVED_KEY || event.newValue === null) return
+      if (event.storageArea !== localStorage) return
+      const mode = authModeRef.current
+      if (publishedRef.current === null || (mode !== 'local' && mode !== 'oidc')) return
+      void runLoad('reload')
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [runLoad])
+
   // A write came back requires_sign_in while we think auth is on, so somebody
   // turned it off. Reread the public settings, at most once every 10 seconds.
   const lastStaleRefreshRef = useRef<number | null>(null)
@@ -651,8 +667,13 @@ export function AuthProvider({ children }: { children: ReactNode}) {
       return { data, csrfFailure, operation: begin() }
     }).catch((error: unknown) => {
       if (statusOf(error) === undefined && authModeRef.current !== 'none') {
+        // Reads already out answer for a cookie that may be gone, so this takes
+        // over from them, like a logout. With no mode on record yet, boot hasn't
+        // asked who's in, and taking over would lose the mode it's reading.
+        const op = authModeRef.current === null ? null : begin()
         clearIdentity()
         releaseOfflineData()
+        op?.end()
       }
       throw error
     })

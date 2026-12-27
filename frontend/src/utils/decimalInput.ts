@@ -15,6 +15,7 @@
  */
 
 import { getActiveDecimalMark, type DecimalMark } from '@/constants/i18n'
+import { decimalText } from './exactDecimal'
 
 export type DecimalParseResult =
   | { kind: 'empty' }
@@ -172,6 +173,11 @@ export function firstUnreadable(fields: readonly LabelledNumberText[]): string |
   )?.[0]
 }
 
+/** `n` at 15 significant digits, so a computed 57.99999999999999 is 58. */
+function significant(n: number): number {
+  return Number(n.toPrecision(15))
+}
+
 /**
  * A number as the reader would type it into a box: their decimal mark, no
  * grouping. Code writes boxes with this so a German edit form shows `1,779`
@@ -186,9 +192,34 @@ export function firstUnreadable(fields: readonly LabelledNumberText[]): string |
  * @returns The box text.
  */
 export function toInputText(n: number, digits?: number): string {
-  const text = digits === undefined ? String(Number(n.toPrecision(15))) : n.toFixed(digits)
+  const text = digits === undefined ? String(significant(n)) : n.toFixed(digits)
   if (/e/i.test(text)) return String(n)
   return getActiveDecimalMark() === ',' ? text.replace('.', ',') : text
+}
+
+/**
+ * A number as the reader would type it, with at least `minDigits` decimals:
+ * 11.6 at 2 is `11.60`, 1500 at 0 is `1500`. It only pads, so 1.005 at 2
+ * stays `1.005`. The text reads back as the number toInputText shows after its
+ * 15 significant digits, so 57.99999999999999 comes back as 58.
+ */
+export function toPaddedInputText(n: number, minDigits: number): string {
+  const text = toInputText(n)
+  if (!Number.isFinite(n) || /e/i.test(text)) return text
+  const mark = getActiveDecimalMark()
+  const [whole, fraction = ''] = text.split(mark)
+  return fraction.length >= minDigits ? text : `${whole}${mark}${fraction.padEnd(minDigits, '0')}`
+}
+
+/**
+ * The decimals to show `n` at beside a box padded to `minDigits`: its own after
+ * the 15 significant digits (written out, so 1.5e-7 counts 8), or `minDigits`
+ * if that's more. Formatted at this, the figure reads like the box and never
+ * loses a place.
+ */
+export function paddedDigits(n: number, minDigits: number): number {
+  const [, fraction = ''] = decimalText(significant(n)).split('.')
+  return Math.max(minDigits, fraction.length)
 }
 
 /**

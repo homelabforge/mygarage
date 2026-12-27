@@ -141,7 +141,7 @@ describe('FuelRecordForm on Quick Entry: Number format switched mid-entry (D6b)'
     await user.type(box('liters'), '40')
     await user.type(box('price_per_unit'), '1,779')
     expect(hintShown()).toBe(true)
-    expect(box('cost')).toHaveValue('71160')
+    expect(box('cost')).toHaveValue('71160.00')
     switchTo('comma')
     expect(hintShown()).toBe(false)
     expect(box('price_per_unit')).toHaveValue('1,779')

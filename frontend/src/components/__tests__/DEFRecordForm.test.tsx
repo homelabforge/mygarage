@@ -33,6 +33,9 @@ vi.mock('../../hooks/useUnitPreference', async () => {
   }
 })
 vi.mock('../../hooks/useCurrencySymbol', () => ({ useCurrencySymbol: () => '$' }))
+// Mutable so the yen test can take the digits down to 0.
+const currency = vi.hoisted(() => ({ digits: 2 }))
+vi.mock('../../hooks/useCurrencyDigits', () => ({ useCurrencyDigits: () => currency.digits }))
 
 import { UK_IMPERIAL_UNITS } from '../../__tests__/factories'
 import DEFRecordForm from '../DEFRecordForm'
@@ -45,6 +48,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   unitPrefMock.system = 'metric'
   unitPrefMock.units = null
+  currency.digits = 2
 })
 
 describe('DEFRecordForm — structure', () => {
@@ -163,7 +167,7 @@ describe('DEFRecordForm — edit round-trip', () => {
       liters: 5.5, price_per_unit: 8.0, cost: 46.25,
     } as never} />)
     fireEvent.change(document.getElementById('liters') as HTMLInputElement, { target: { value: '10' } })
-    await waitFor(() => expect((document.getElementById('cost') as HTMLInputElement).value).toBe('80'))
+    await waitFor(() => expect((document.getElementById('cost') as HTMLInputElement).value).toBe('80.00'))
   })
 })
 
@@ -262,13 +266,32 @@ describe('DEFRecordForm — the gallon comes from the user, not the instance', (
     } as never} />)
     // Seeded in the USER's gallon: 45.461 / 4.54609 = 10, not 45.461 / 3.785411784.
     expect((document.getElementById('liters') as HTMLInputElement).value).toBe('10')
-    expect((document.getElementById('price_per_unit') as HTMLInputElement).value).toBe('6')
+    expect((document.getElementById('price_per_unit') as HTMLInputElement).value).toBe('6.000')
 
     fireEvent.submit(defForm())
     await waitFor(() => expect(updateMock).toHaveBeenCalled())
     const payload = updateMock.mock.calls[0][0] as Record<string, unknown>
     expect(payload.liters).toBe(45.461)
     expect(payload.price_per_unit).toBe(1.31981548979)
+  })
+})
+
+describe("DEFRecordForm: money the app writes shows the currency's decimals", () => {
+  it('yen: a stored litre price of 170 shows 170.0 and a stored total of 1700 shows 1700, and the untouched Update sends 170 and 1700', async () => {
+    // Yen has no cents, so the price pads to one place and the total to none.
+    // The total half is a guard: main shows 1700 too, but a box stuck at 2 doesn't.
+    currency.digits = 0
+    render(<DEFRecordForm {...DEFAULT_PROPS} record={{
+      id: 15, vin: DEFAULT_PROPS.vin, date: '2026-02-10',
+      liters: '10.000', price_per_unit: '170.0000', cost: '1700.00',
+    } as never} />)
+    expect((document.getElementById('price_per_unit') as HTMLInputElement).value).toBe('170.0')
+    expect((document.getElementById('cost') as HTMLInputElement).value).toBe('1700')
+
+    fireEvent.submit(defForm())
+    await waitFor(() => expect(updateMock).toHaveBeenCalled())
+    const payload = updateMock.mock.calls[0][0] as Record<string, unknown>
+    expect([payload.price_per_unit, payload.cost]).toEqual([170, 1700])
   })
 })
 
@@ -295,7 +318,7 @@ describe('DEFRecordForm: the NumberInput ambiguity hint reaches a registerDecima
     expect(hintFor('cost')).not.toBeNull()
     fireEvent.change(document.getElementById('liters') as HTMLInputElement, { target: { value: '5' } })
     fireEvent.change(document.getElementById('price_per_unit') as HTMLInputElement, { target: { value: '2' } })
-    await waitFor(() => expect(cost.value).toBe('10'))
+    await waitFor(() => expect(cost.value).toBe('10.00'))
     // setValue fires no event and no render here, so NumberInput notices on its next check.
     // The timeout follows the interval, so slowing the check can't make this flaky.
     await waitFor(() => expect(screen.queryByText('numberInput.groupingHint')).toBeNull(), {

@@ -15,15 +15,13 @@ vi.mock('@/services/api', () => ({
   default: { get: vi.fn(), post: vi.fn() },
 }))
 
-// Same reason as SettingsSystemTab.test.tsx: pin one `t`, or the load effect
-// keyed on it re-fires forever. Interpolated values are appended after a `|`,
-// so a test can see what reached the string. A test swaps in a fresh `t` to
-// re-run the load once, the way a language switch does.
-const i18n = vi.hoisted(() => {
-  const makeT = () => (key: string, opts?: Record<string, unknown>): string =>
-    opts ? [key, ...Object.values(opts).map(String)].join('|') : key
-  return { makeT, t: makeT() }
-})
+// One `t`. Interpolated values are appended after a `|`, so a test can see what
+// reached the string. A new `t` no longer reloads the tab (see
+// SettingsTabs.newTranslator.test.tsx).
+const i18n = vi.hoisted(() => ({
+  t: (key: string, opts?: Record<string, unknown>): string =>
+    opts ? [key, ...Object.values(opts).map(String)].join('|') : key,
+}))
 vi.mock('react-i18next', () => {
   return {
     useTranslation: () => ({
@@ -76,12 +74,6 @@ function renderTab(): RenderResult {
   return render(tree())
 }
 
-/** Load again with a fresh `t`, as a language switch would. */
-function reloadWithNewT(rerender: RenderResult['rerender']): void {
-  i18n.t = i18n.makeT()
-  rerender(tree())
-}
-
 /** GET /settings answers `settings`; GET /settings/upload-limits answers `limits`. Either can fail. */
 function serve(
   settings: { key: string; value: string }[] | Error,
@@ -100,8 +92,6 @@ function serve(
 
 beforeEach(() => {
   vi.clearAllMocks()
-  // A reload test swaps `t`; each test starts from its own.
-  i18n.t = i18n.makeT()
   mockedApi.post.mockResolvedValue({ data: { settings: [], total: 0 } })
 })
 
@@ -156,18 +146,6 @@ describe('SettingsFilesTab: the upload limits', () => {
     expect(screen.getByRole('checkbox', { name: 'files.enableWindowSticker' })).toBeInTheDocument()
   })
 
-  it('a reload that gets the limits shows them, even after one that failed', async () => {
-    serve([], new Error('down'))
-    const { rerender } = renderTab()
-    expect(await screen.findByText('files.limitsLoadError')).toBeInTheDocument()
-
-    serve([])
-    reloadWithNewT(rerender)
-
-    expect(await screen.findByRole('table')).toBeInTheDocument()
-    expect(screen.queryByText('files.limitsLoadError')).not.toBeInTheDocument()
-  })
-
   it('has no size input or type grid left to edit', async () => {
     serve([])
     renderTab()
@@ -180,18 +158,12 @@ describe('SettingsFilesTab: the upload limits', () => {
 })
 
 describe('SettingsFilesTab: the settings load error', () => {
-  it('goes away once a reload gets the settings', async () => {
+  // Regression guard: the only thing that says the sticker switches never loaded.
+  it('says so when GET /settings fails', async () => {
     serve(new Error('down'))
-    const { rerender } = renderTab()
+    renderTab()
+
     expect(await screen.findByText('files.loadError')).toBeInTheDocument()
-
-    serve([])
-    reloadWithNewT(rerender)
-
-    // Both GETs again, so the reload really ran.
-    await waitFor(() => expect(mockedApi.get).toHaveBeenCalledTimes(4))
-    await waitFor(() => expect(screen.queryByText('files.loadError')).not.toBeInTheDocument())
-    expect(screen.getByRole('checkbox', { name: 'files.enableWindowSticker' })).toBeInTheDocument()
   })
 })
 

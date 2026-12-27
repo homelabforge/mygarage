@@ -19,6 +19,7 @@ import { useCreateBillingEntry, useUpdateBillingEntry } from '../hooks/queries/u
 import { formatDateForInput } from '../utils/dateUtils'
 import { getActionErrorMessage } from '../utils/httpErrorHandler'
 import { useOnUserEdit } from '../hooks/useOnUserEdit'
+import { useCurrencyDigits } from '../hooks/useCurrencyDigits'
 import { readNumber } from '../utils/decimalSafe'
 
 interface BillingEntryFormProps {
@@ -41,6 +42,7 @@ export default function BillingEntryForm({
   const [error, setError] = useState<string | null>(null)
   const createMutation = useCreateBillingEntry(vin, rentalId)
   const updateMutation = useUpdateBillingEntry(vin, rentalId)
+  const moneyDigits = useCurrencyDigits()
 
   // Zod bakes its messages in at construction, so the schema is rebuilt when
   // the language changes. Only the resolver depends on it — no fetch, no
@@ -135,7 +137,7 @@ export default function BillingEntryForm({
           <Field id="monthly_rate" label={t('spotRental.monthlyRate')} error={errors.monthly_rate}>
             <CurrencyInput
               id="monthly_rate"
-              {...registerDecimal(register, 'monthly_rate')}
+              {...registerDecimal(register, 'monthly_rate', { minFractionDigits: moneyDigits })}
               placeholder="0.00"
               invalid={!!errors.monthly_rate}
               disabled={isSubmitting}
@@ -146,7 +148,7 @@ export default function BillingEntryForm({
             <Field id="electric" label={t('billingEntryForm.electric')} error={errors.electric}>
               <CurrencyInput
                 id="electric"
-                {...registerDecimal(register, 'electric')}
+                {...registerDecimal(register, 'electric', { minFractionDigits: moneyDigits })}
                 placeholder="0.00"
                 invalid={!!errors.electric}
                 disabled={isSubmitting}
@@ -156,7 +158,7 @@ export default function BillingEntryForm({
             <Field id="water" label={t('billingEntryForm.water')} error={errors.water}>
               <CurrencyInput
                 id="water"
-                {...registerDecimal(register, 'water')}
+                {...registerDecimal(register, 'water', { minFractionDigits: moneyDigits })}
                 placeholder="0.00"
                 invalid={!!errors.water}
                 disabled={isSubmitting}
@@ -166,7 +168,7 @@ export default function BillingEntryForm({
             <Field id="waste" label={t('billingEntryForm.waste')} error={errors.waste}>
               <CurrencyInput
                 id="waste"
-                {...registerDecimal(register, 'waste')}
+                {...registerDecimal(register, 'waste', { minFractionDigits: moneyDigits })}
                 placeholder="0.00"
                 invalid={!!errors.waste}
                 disabled={isSubmitting}
@@ -177,7 +179,7 @@ export default function BillingEntryForm({
           <Field id="total" label={t('common:total')} hint={t('billing.autoCalculatedHint')} error={errors.total}>
             <CurrencyInput
               id="total"
-              {...registerDecimal(register, 'total')}
+              {...registerDecimal(register, 'total', { minFractionDigits: moneyDigits })}
               placeholder={t('billingEntryForm.autoCalculatedPlaceholder')}
               readOnly
             />
