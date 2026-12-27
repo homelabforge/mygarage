@@ -19,6 +19,7 @@ import { setHouseholdTimeZone } from '../constants/i18n'
 import { analyticsCacheOwner, type AnalyticsCacheOwner } from '../utils/analyticsCache'
 import { claimOfflineData, forgetOfflineData, ownsOfflineData, releaseOfflineData, watchOfflineOwner } from '../utils/offlineData'
 import { quickEntryRedirectKey } from '../utils/quickEntryFirst'
+import { PERSONAL_PREFS_SAVED_KEY } from '../utils/personalPrefsPing'
 
 /**
  * The user shape comes from the generated schema, not from a hand-maintained
@@ -554,6 +555,20 @@ export function AuthProvider({ children }: { children: ReactNode}) {
     document.addEventListener('visibilitychange', onVisibilityChange)
     return () => document.removeEventListener('visibilitychange', onVisibilityChange)
   }, [refreshPublicSettings])
+
+  // Another tab saved a preference on this account, so reload the user here too.
+  // Refs, since a stale closure could still think nobody's signed in. runLoad
+  // orders the loads, and loading never goes back to true, so open forms stay put.
+  useEffect(() => {
+    const onStorage = (event: StorageEvent): void => {
+      if (event.key !== PERSONAL_PREFS_SAVED_KEY || event.newValue === null) return
+      const mode = authModeRef.current
+      if (publishedRef.current === null || (mode !== 'local' && mode !== 'oidc')) return
+      void runLoad('reload')
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [runLoad])
 
   // A write came back requires_sign_in while we think auth is on, so somebody
   // turned it off. Reread the public settings, at most once every 10 seconds.
