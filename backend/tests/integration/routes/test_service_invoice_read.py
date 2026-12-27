@@ -513,8 +513,8 @@ class TestReadInvoice:
         chat,
         monkeypatch: pytest.MonkeyPatch,
     ):
-        # Consent hands back the URL it checked; the text must go there, not
-        # to whatever the setting says by the time the model is called.
+        # The text carries what consent handed back, so the send can check it
+        # against the setting again.
         await _reading_on(db_session)
 
         async def _approved(_db: Any, *, approved_endpoint: str | None) -> CheckedEndpoint:

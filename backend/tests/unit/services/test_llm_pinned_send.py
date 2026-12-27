@@ -15,6 +15,7 @@ import io
 import socket
 import ssl
 import threading
+import time
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -450,21 +451,44 @@ class TestPinnedSend:
     async def test_a_resolver_outlasting_the_reads_budget_is_read_timed_out(
         self, llm_rows, server, monkeypatch: pytest.MonkeyPatch
     ):
-        """(13) Less left of the read than the cap: the read's own timeout."""
-        monkeypatch.setattr(read_budget, "READ_BUDGET_SECONDS", 0.5)
-        monkeypatch.setattr(read_budget, "MIN_MODEL_SECONDS", 0.0)
+        """(13) Less left of the read than the cap: the read's own timeout.
+        A real read arms its own timer for the same instant and either can
+        win, so it isn't armed here: only the lookup's cap can fire."""
+        deadline = time.monotonic() + 0.3
+        monkeypatch.setattr(read_budget, "remaining", lambda: deadline - time.monotonic())
         release = _slow_resolver(monkeypatch)
         await _put(llm_rows, {URL_SETTING: LAN})
         loop = asyncio.get_running_loop()
         started = loop.time()
         try:
             with pytest.raises(ReadTimedOutError):
-                async with read_budget.read_budget():
-                    await _read(llm_rows, CheckedEndpoint(LAN, local_only=True))
+                await _read(llm_rows, CheckedEndpoint(LAN, local_only=True))
         finally:
             release.set()
         assert loop.time() - started < 2.0
         assert server.attempts == []
+
+    async def test_a_public_address_literal_is_refused_at_send(self, llm_rows, resolver, server):
+        """Whatever the endpoint claims, a literal outside the house never goes."""
+        literal = "http://8.8.8.8/v1"
+        await _put(llm_rows, {URL_SETTING: literal})
+        with pytest.raises(HTTPException) as exc:
+            await _read(llm_rows, CheckedEndpoint(literal, local_only=True))
+        assert exc.value.status_code == 409
+        assert exc.value.detail == _consent_detail(literal)
+        assert server.attempts == []
+        assert resolver.calls == []
+
+    async def test_a_url_with_no_host_is_never_local(self, llm_rows, resolver, server):
+        """The answer the up-front check gives it too: the 409, and no lookup."""
+        url = "http://:11434/v1"
+        await _put(llm_rows, {URL_SETTING: url})
+        with pytest.raises(HTTPException) as exc:
+            await _read(llm_rows, CheckedEndpoint(url, local_only=True))
+        assert exc.value.status_code == 409
+        assert exc.value.detail == _consent_detail(url)
+        assert server.attempts == []
+        assert resolver.calls == []
 
     async def test_a_vision_call_must_say_where_it_may_go(self, llm_rows, server):
         """D4b: no default, so a document path can't forget its endpoint."""
