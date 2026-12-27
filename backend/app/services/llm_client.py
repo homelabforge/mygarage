@@ -76,12 +76,24 @@ ApprovedEndpoint = Annotated[
     ),
 ]
 
-#: Carrier-grade NAT space: Tailscale hands out addresses from it, and
-#: ``ipaddress`` does not count it as private.
+#: Carrier-grade NAT space: Tailscale hands out addresses from it.
 _SHARED_ADDRESS_SPACE = ipaddress.ip_network("100.64.0.0/10")
-#: 6to4 and Teredo wrap a public IPv4 and go out through a public relay, but
-#: ``ipaddress`` calls them private. Never local, whatever they wrap.
-_IPV4_TUNNELS = (ipaddress.ip_network("2002::/16"), ipaddress.ip_network("2001::/32"))
+#: The only ranges that count as the household's network. A list, not
+#: ``is_private``: that one also takes NAT64, 6to4, Teredo, benchmarking and
+#: documentation space, and some of those land on a public IPv4.
+_LOCAL_NETWORKS = (
+    ipaddress.ip_network("127.0.0.0/8"),
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("169.254.0.0/16"),
+    _SHARED_ADDRESS_SPACE,
+    ipaddress.ip_network("0.0.0.0/32"),  # Linux connects this to the host itself
+    ipaddress.ip_network("::1/128"),
+    ipaddress.ip_network("fe80::/10"),
+    ipaddress.ip_network("fc00::/7"),
+    ipaddress.ip_network("::/128"),
+)
 #: A base URL's locality, believed for five minutes before it is looked up again.
 _locality_cache: TTLCache[str, bool] = TTLCache(ttl_seconds=300.0, max_size=32)
 
@@ -112,11 +124,7 @@ def _is_local_address(address: str) -> bool:
         return False
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
         ip = ip.ipv4_mapped
-    if any(ip in tunnel for tunnel in _IPV4_TUNNELS):
-        return False
-    if ip.is_loopback or ip.is_private or ip.is_link_local:
-        return True
-    return isinstance(ip, ipaddress.IPv4Address) and ip in _SHARED_ADDRESS_SPACE
+    return any(ip in network for network in _LOCAL_NETWORKS)
 
 
 def _resolve(name: str) -> list[tuple[Any, ...]]:
@@ -155,11 +163,11 @@ def _host_is_local(host: str) -> bool:
 
 async def is_local_endpoint(base_url: str) -> bool:
     """Whether the endpoint sits on the household's own network: loopback,
-    private, link-local or 100.64.0.0/10 addresses, so ``host.docker.internal``,
-    a ``*.lan`` name and a Tailscale address all count. A name counts by what
-    it resolves to, never by its shape, so ``ollama`` or ``nas.local`` is
-    local only when it resolves to such addresses. 6to4 and Teredo addresses
-    never count. Cached per base URL."""
+    RFC 1918, link-local, IPv6 ULA or 100.64.0.0/10 addresses
+    (``_LOCAL_NETWORKS``), so ``host.docker.internal``, a ``*.lan`` name and a
+    Tailscale address all count. A name counts by what it resolves to, never
+    by its shape, so ``ollama`` or ``nas.local`` is local only when it
+    resolves to such addresses. Cached per base URL."""
     cached = _locality_cache.get(base_url)
     if cached is not None:
         return cached

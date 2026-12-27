@@ -62,16 +62,40 @@ class TestIsLocalEndpoint:
         "base_url",
         [
             "http://127.0.0.1:11434/v1",
-            "http://[::1]:11434/v1",
-            "http://192.168.1.20:11434/v1",
+            "http://127.5.6.7:11434/v1",
             "http://10.0.0.5/v1",
             "http://172.17.0.1:11434/v1",
+            "http://172.31.255.254:11434/v1",
+            "http://192.168.1.20:11434/v1",
             "http://169.254.10.10/v1",
             "http://100.101.102.103:11434/v1",  # Tailscale (100.64.0.0/10)
+            "http://0.0.0.0:11434/v1",
+            "http://[::1]:11434/v1",
+            "http://[fe80::1]:11434/v1",
+            "http://[fc00::1]:11434/v1",
             "http://[fd7a:115c:a1e0::1]:11434/v1",  # Tailscale IPv6 ULA
+            "http://[::]:11434/v1",
+            "http://[::ffff:192.168.1.20]:11434/v1",
+        ],
+        ids=[
+            "loopback-v4",
+            "loopback-v4-range",
+            "rfc1918-10",
+            "rfc1918-172",
+            "rfc1918-172-top",
+            "rfc1918-192",
+            "link-local-v4",
+            "cgnat",
+            "unspecified-v4",
+            "loopback-v6",
+            "link-local-v6",
+            "ula-fc",
+            "ula-fd",
+            "unspecified-v6",
+            "v4-mapped-private",
         ],
     )
-    async def test_private_address_literals_are_local(self, resolver, base_url: str):
+    async def test_household_address_literals_are_local(self, resolver, base_url: str):
         calls = resolver({})
         assert await llm_client.is_local_endpoint(base_url) is True
         assert calls == []  # a literal is never looked up
@@ -86,15 +110,35 @@ class TestIsLocalEndpoint:
     @pytest.mark.parametrize(
         "base_url",
         [
+            "http://[64:ff9b:1::1]:11434/v1",
+            "http://[64:ff9b::808:808]:11434/v1",
             "http://[2002:808:808::1]:11434/v1",
             "http://[2002:c0a8:114::1]:11434/v1",
+            "http://[2001:0:808:808::1]:11434/v1",
             "http://[2001:0:4136:e378:8000:63bf:3fff:fdd2]:11434/v1",
+            "http://192.0.0.1:11434/v1",
+            "http://198.18.0.1:11434/v1",
+            "http://[2001:db8::1]:11434/v1",
+            "http://0.0.0.1:11434/v1",
+            "http://[::ffff:8.8.8.8]:11434/v1",
         ],
-        ids=["6to4-public-v4", "6to4-private-v4", "teredo"],
+        ids=[
+            "nat64-local-use",
+            "nat64-well-known",
+            "6to4-public-v4",
+            "6to4-private-v4",
+            "teredo",
+            "teredo-other",
+            "ietf-protocol",
+            "benchmarking",
+            "documentation-v6",
+            "this-network-not-unspecified",
+            "v4-mapped-public",
+        ],
     )
-    async def test_6to4_and_teredo_addresses_are_external(self, resolver, base_url: str):
-        # Both tunnel through a public IPv4 relay, and Python calls them private.
-        # The whole prefix is out, even when the wrapped IPv4 is a LAN one.
+    async def test_ranges_outside_the_household_are_external(self, resolver, base_url: str):
+        # Python calls most of these private, but they're tunnels, translators
+        # or reserved space, not the house. Only the allowlist keeps them out.
         calls = resolver({})
         assert await llm_client.is_local_endpoint(base_url) is False
         assert calls == []
