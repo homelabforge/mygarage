@@ -29,8 +29,8 @@ import { useSavePersonalPreference } from '../useSavePersonalPreference'
 // The key the save writes and AuthContext listens for.
 const PING = 'mygarage:personal-prefs-saved'
 const NOW = 1_766_700_000_000
-// The time and a count, nothing about the account.
-const PING_VALUE = new RegExp(`^${NOW}-\\d+$`)
+// The time and a random part, nothing about the account.
+const PING_VALUE = new RegExp(`^${NOW}-[0-9a-z]+$`)
 
 const mockedPut = vi.mocked(api.put)
 
@@ -92,6 +92,25 @@ describe('useSavePersonalPreference', () => {
     expect(pings[1]).not.toBe(pings[0])
     expect(pings[0]).toMatch(PING_VALUE)
     expect(pings[1]).toMatch(PING_VALUE)
+  })
+
+  it('two tabs that each make their first save in the same millisecond write different pings', async () => {
+    const firstSaves: (string | null)[] = []
+    for (let tab = 0; tab < 2; tab++) {
+      // A fresh copy of the module stands in for another tab, with nothing
+      // carried over from the first one.
+      vi.resetModules()
+      const { default: tabApi } = await import('@/services/api')
+      vi.mocked(tabApi.put).mockResolvedValue({ data: { id: 1, decimal_separator: 'comma' } })
+      const { useSavePersonalPreference: tabHook } = await import('../useSavePersonalPreference')
+      localStorage.clear()
+      await renderHook(() => tabHook()).result.current('decimal_separator', 'comma', 'decimal_separator')
+      firstSaves.push(localStorage.getItem(PING))
+    }
+
+    expect(firstSaves[1]).not.toBe(firstSaves[0])
+    expect(firstSaves[0]).toMatch(PING_VALUE)
+    expect(firstSaves[1]).toMatch(PING_VALUE)
   })
 
   // Regression guard: true before the ping existed, false the day auth mode none pings too.

@@ -1,8 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { useEffect, type ReactElement } from 'react'
 import { act, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { renderWithQueryClient } from '@/__tests__/queryClient'
 import { silenceConsoleError } from '@/__tests__/actWarningGuard'
+import ProtectedRoute from '@/components/ProtectedRoute'
 import { AuthProvider, useAuth } from '../AuthContext'
 
 // #332 auth loader: one counter orders every load, login and logout, and only
@@ -1461,6 +1463,42 @@ describe('one loader decides who is signed in', () => {
     // red: the reload was still the newest, so it put A back and claimed the marker.
     expect(state()).toBe('false|none')
     expect(localStorage.getItem(MARKER)).toBeNull()
+    expect(screen.getByTestId('mode')).toHaveTextContent('local')
+  })
+
+  // Codex R2-M1: taking over from boot before it knew the mode showed sign-in
+  // as off, so ProtectedRoute let anyone in. Boot hasn't asked who's in yet
+  // then, so it gets to finish.
+  it('P35c: a login POST with no answer before boot knows the mode still ends on that mode, behind the login page', async () => {
+    answer('GET /settings/public', 'hold')
+    always('GET /settings/public', settings('local'))
+    always('GET /auth/me', { error: UNAUTHORIZED })
+    renderWithQueryClient(
+      <AuthProvider>
+        <Probe />
+        <MemoryRouter>
+          <Routes>
+            <Route path="/login" element={<p>login page</p>} />
+            <Route element={<ProtectedRoute />}>
+              <Route path="/" element={<p>garage page</p>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </AuthProvider>,
+    )
+    const bootRead = await nextHeld('GET /settings/public')
+    answer('POST /auth/login', { error: TIMEOUT })
+    const login = track(() => auth().login('bob', 'pw'))
+    await waitFor(() => expect(login.state).toBe('rejected'))
+
+    await act(async () => bootRead.resolve(rowsFor('local')))
+    await settle()
+
+    // red: the login took over, boot's answer was dropped, and the mode read none.
+    expect(screen.getByTestId('mode')).toHaveTextContent('local')
+    expect(state()).toBe('false|none')
+    expect(screen.getByText('login page')).toBeInTheDocument()
+    expect(screen.queryByText('garage page')).not.toBeInTheDocument()
   })
 
   // Preservation: a POST the server turned down set no cookie, so the ping's

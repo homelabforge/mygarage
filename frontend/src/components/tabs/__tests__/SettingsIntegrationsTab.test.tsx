@@ -425,6 +425,20 @@ describe('the LLM card (#211)', () => {
   })
 })
 
+describe('the settings load error', () => {
+  // Regression guard: the only thing that says the settings never came.
+  it('says so when GET /settings fails', async () => {
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/settings/poi-providers') return Promise.resolve({ data: { providers: PROVIDERS } })
+      if (url === '/settings') return Promise.reject(new Error('down'))
+      return Promise.resolve({ data: { settings: [] } })
+    })
+    renderTab()
+
+    expect(await screen.findByText('integrations.loadError')).toBeInTheDocument()
+  })
+})
+
 describe('the NHTSA card', () => {
   it('shows the test result under its button', async () => {
     renderTab()

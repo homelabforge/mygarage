@@ -163,6 +163,23 @@ describe('SettingsNotificationsTab — Telegram fuel commands', () => {
   })
 })
 
+describe('SettingsNotificationsTab: the settings load error', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  // Regression guard: the only thing that says the settings never came.
+  it('says so when GET /settings fails', async () => {
+    mockedApi.get.mockImplementation(async (url: string) => {
+      if (url === '/notifications/telegram/fuel-commands') return { data: FUEL_STATUS }
+      throw new Error('down')
+    })
+    renderTab()
+
+    expect(await screen.findByText('notifications.loadError')).toBeInTheDocument()
+  })
+})
+
 describe('SettingsNotificationsTab — a switch stored as another on word', () => {
   beforeEach(() => {
     vi.clearAllMocks()

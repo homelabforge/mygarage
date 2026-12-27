@@ -668,11 +668,12 @@ export function AuthProvider({ children }: { children: ReactNode}) {
     }).catch((error: unknown) => {
       if (statusOf(error) === undefined && authModeRef.current !== 'none') {
         // Reads already out answer for a cookie that may be gone, so this takes
-        // over from them, like a logout. Nothing new goes out.
-        const op = begin()
+        // over from them, like a logout. With no mode on record yet, boot hasn't
+        // asked who's in, and taking over would lose the mode it's reading.
+        const op = authModeRef.current === null ? null : begin()
         clearIdentity()
         releaseOfflineData()
-        op.end()
+        op?.end()
       }
       throw error
     })

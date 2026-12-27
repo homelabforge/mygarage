@@ -4,7 +4,7 @@
  * browser when there is no account (auth mode none). Null clears one that can
  * be unset, so it goes back to its default.
  *
- * A signed-in save also writes a new value (the time and a count) to
+ * A signed-in save also writes a new value (the time and a random part) to
  * `PERSONAL_PREFS_SAVED_KEY`. The real `storage` event only reaches the
  * browser's other tabs, and AuthContext there reloads the user, so they show
  * the change without a page reload.
@@ -44,9 +44,13 @@ export interface SavePersonalPreference {
   (field: PersonalPreferenceField, value: string, storageKey: string): Promise<void>
 }
 
-// Counts this tab's pings. Writing the same value again fires no `storage`
-// event, so two saves in one millisecond still need different ones.
-let pingsSent = 0
+// The time plus a random part, so no two saves write the same value, even from
+// two tabs in one millisecond (the same value again fires no event).
+// getRandomValues, because randomUUID only exists over HTTPS.
+function pingValue(): string {
+  const noise = crypto.getRandomValues(new Uint32Array(1))[0]
+  return `${Date.now()}-${noise.toString(36)}`
+}
 
 export function useSavePersonalPreference(): SavePersonalPreference {
   const { isAuthenticated, refreshUser, applySaved } = useAuth()
@@ -59,7 +63,7 @@ export function useSavePersonalPreference(): SavePersonalPreference {
         // Tell the other tabs before our own reload, so a reload that fails here
         // still reaches them. The server has the value already.
         try {
-          localStorage.setItem(PERSONAL_PREFS_SAVED_KEY, `${Date.now()}-${++pingsSent}`)
+          localStorage.setItem(PERSONAL_PREFS_SAVED_KEY, pingValue())
         } catch {
           // Storage blocked: the other tabs catch up on their next reload.
         }

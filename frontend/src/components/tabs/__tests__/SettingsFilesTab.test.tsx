@@ -157,6 +157,16 @@ describe('SettingsFilesTab: the upload limits', () => {
   })
 })
 
+describe('SettingsFilesTab: the settings load error', () => {
+  // Regression guard: the only thing that says the sticker switches never loaded.
+  it('says so when GET /settings fails', async () => {
+    serve(new Error('down'))
+    renderTab()
+
+    expect(await screen.findByText('files.loadError')).toBeInTheDocument()
+  })
+})
+
 describe('SettingsFilesTab: the sticker switches', () => {
   it('saves only the two sticker switches', async () => {
     serve([
