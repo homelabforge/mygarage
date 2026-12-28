@@ -25,6 +25,12 @@ interface ThemeContextType {
   preference: ThemePreference;
   toggleTheme: () => void;
   setTheme: (theme: ThemePreference) => void;
+  /**
+   * Take the theme this browser has stored now, without writing it back. For a
+   * tab following another tab's change: writing an older value back would undo
+   * a newer pick there, and the two tabs could keep answering each other.
+   */
+  readStored: () => void;
 }
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
@@ -95,12 +101,14 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({ children }) => {
     }
   }, []);
 
+  const readStored = useCallback(() => setPreference(readStoredTheme()), []);
+
   const toggleTheme = useCallback(() => {
     setTheme(nextTheme(preference));
   }, [preference, setTheme]);
 
   return (
-    <ThemeContext.Provider value={{ theme, preference, toggleTheme, setTheme }}>
+    <ThemeContext.Provider value={{ theme, preference, toggleTheme, setTheme, readStored }}>
       {children}
     </ThemeContext.Provider>
   );

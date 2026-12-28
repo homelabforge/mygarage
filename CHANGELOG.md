@@ -102,6 +102,7 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - Money boxes show the currency's decimals when the app fills them in: an edited fill-up's total reads 11.60, not 11.6, and a gallon price 3.100.
 - Settings > System shows one Family Management button at a time.
 - A setting changed while signed in, like Number Format, now reaches your other open tabs without a reload.
+- A theme change reaches your other open tabs too, signed in or not.
 
 ## [3.12.1] - 2026-12-15
 

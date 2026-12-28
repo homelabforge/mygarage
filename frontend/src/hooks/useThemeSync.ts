@@ -14,21 +14,38 @@
  * Applying the same value twice is a no-op (setTheme is idempotent) and never
  * triggers a write (setTheme is local).
  *
+ * A pick that's still being saved wins over the account's value: a reload
+ * another tab asked for can carry an earlier pick, and it would stay if the
+ * newer save then failed.
+ *
+ * With sign-in off there's no account to reload, so this follows the other
+ * tabs' `theme` key instead.
+ *
  * Mount under both ThemeProvider and AuthProvider (see App.tsx).
  */
 import { useEffect } from 'react'
 import { isThemePreference } from '../constants/theme'
 import { useAuth } from '../contexts/AuthContext'
 import { useTheme } from '../contexts/ThemeContext'
+import { hasPendingThemePick } from '../utils/pendingThemePick'
 
 export function useThemeSync(): void {
-  const { user } = useAuth()
-  const { setTheme } = useTheme()
+  const { user, authMode, currentOwner } = useAuth()
+  const { setTheme, readStored } = useTheme()
 
   useEffect(() => {
     const dbTheme = user?.theme
-    if (isThemePreference(dbTheme)) {
+    if (isThemePreference(dbTheme) && !hasPendingThemePick(currentOwner())) {
       setTheme(dbTheme)
     }
-  }, [user?.theme, setTheme])
+  }, [user?.theme, setTheme, currentOwner])
+
+  useEffect(() => {
+    if (authMode !== 'none') return
+    const onStorage = (event: StorageEvent): void => {
+      if (event.key === 'theme' && event.storageArea === localStorage) readStored()
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [authMode, readStored])
 }

@@ -26,6 +26,7 @@ function setup(initialPath = '/insurance') {
     preference: 'dark',
     toggleTheme: vi.fn(),
     setTheme: vi.fn(),
+    readStored: vi.fn(),
   })
 
   return render(

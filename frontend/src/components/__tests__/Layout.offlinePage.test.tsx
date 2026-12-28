@@ -38,6 +38,7 @@ describe('Layout with a page that cannot load offline', () => {
       preference: 'dark',
       toggleTheme: vi.fn(),
       setTheme: vi.fn(),
+      readStored: vi.fn(),
     })
   })
 
