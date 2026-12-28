@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.audit_log import USER_AGENT_MAX_LENGTH, AuditLog
 from app.models.user import User
 from app.utils.datetime_utils import utc_now
+from app.utils.logging_utils import sanitize_for_log
 
 logger = logging.getLogger(__name__)
 
@@ -76,9 +77,15 @@ class AuditLogger:
         await db.commit()
         await db.refresh(audit_entry)
 
+        # Usernames and resource ids can come from a request, so strip control
+        # characters before they hit the log. The DB row keeps the raw values.
         logger.info(
-            f"Audit log: {action} by {audit_entry.username} "
-            f"(success={success}, resource={resource_type}:{resource_id})"
+            "Audit log: %s by %s (success=%s, resource=%s:%s)",
+            sanitize_for_log(action),
+            sanitize_for_log(audit_entry.username),
+            success,
+            sanitize_for_log(resource_type),
+            sanitize_for_log(resource_id),
         )
 
         return audit_entry
