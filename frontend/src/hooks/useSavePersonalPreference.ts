@@ -21,7 +21,7 @@ import { useCallback } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
 import api from '@/services/api'
 import type { components } from '@/types/api.generated'
-import { PERSONAL_PREFS_SAVED_KEY } from '@/utils/personalPrefsPing'
+import { announcePersonalPrefsSaved } from '@/utils/personalPrefsPing'
 
 type User = components['schemas']['UserResponse']
 
@@ -44,14 +44,6 @@ export interface SavePersonalPreference {
   (field: PersonalPreferenceField, value: string, storageKey: string): Promise<void>
 }
 
-// The time plus a random part, so no two saves write the same value, even from
-// two tabs in one millisecond (the same value again fires no event).
-// getRandomValues, because randomUUID only exists over HTTPS.
-function pingValue(): string {
-  const noise = crypto.getRandomValues(new Uint32Array(1))[0]
-  return `${Date.now()}-${noise.toString(36)}`
-}
-
 export function useSavePersonalPreference(): SavePersonalPreference {
   const { isAuthenticated, refreshUser, applySaved } = useAuth()
   return useCallback(
@@ -62,11 +54,7 @@ export function useSavePersonalPreference(): SavePersonalPreference {
         applySaved(response.data, field)
         // Tell the other tabs before our own reload, so a reload that fails here
         // still reaches them. The server has the value already.
-        try {
-          localStorage.setItem(PERSONAL_PREFS_SAVED_KEY, pingValue())
-        } catch {
-          // Storage blocked: the other tabs catch up on their next reload.
-        }
+        announcePersonalPrefsSaved()
         await refreshUser()
         return
       }

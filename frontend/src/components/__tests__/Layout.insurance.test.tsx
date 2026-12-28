@@ -23,8 +23,10 @@ function setup(initialPath = '/insurance') {
   } as unknown as ReturnType<typeof AuthContext.useAuth>)
   vi.spyOn(ThemeContext, 'useTheme').mockReturnValue({
     theme: 'dark',
+    preference: 'dark',
     toggleTheme: vi.fn(),
     setTheme: vi.fn(),
+    readStored: vi.fn(),
   })
 
   return render(

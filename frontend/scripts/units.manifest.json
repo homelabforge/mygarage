@@ -4,8 +4,8 @@
     {
       "path": "index.html",
       "disposition": "no unit behaviour",
-      "digest": "bdf08428ea9c5f6ab9101d58d556b3f447ca15099ee730ba1cebcbf77889241c",
-      "reason": "the entry document. Read in full: a title, a viewport meta, a description meta (\"Self-hosted vehicle maintenance tracking application\") and a noscript block. User-facing text, no unit-bearing quantity. In the universe because the walker starts at the module it loads and can never see it. 2026-11-01 (b12 FW): the pre-paint accent table darkens the light-mode accent text color (fgLight) for amber, teal, red and green to match constants/accents.ts, so accent text on a /20 chip tint over the light page clears contrast. Hex color values only; no unit-bearing quantity added. 2026-11-07 (app icon): a favicon.ico icon link, and the apple-touch-icon points at a 180x180 apple-touch-icon.png. Icon links only; no unit-bearing quantity added. 2026-11-30 (small-wins): the pre-paint accent table gains an eighth column, the light-mode meter fill, and sets --accent-meter from it. Colours only, no unit."
+      "digest": "4facd8d2ef48765984787ffcaf087ea397bd097381c00122a241057bf08494eb",
+      "reason": "the entry document. Read in full: a title, a viewport meta, a description meta (\"Self-hosted vehicle maintenance tracking application\") and a noscript block. User-facing text, no unit-bearing quantity. In the universe because the walker starts at the module it loads and can never see it. 2026-11-01 (b12 FW): the pre-paint accent table darkens the light-mode accent text color (fgLight) for amber, teal, red and green to match constants/accents.ts, so accent text on a /20 chip tint over the light page clears contrast. Hex color values only; no unit-bearing quantity added. 2026-11-07 (app icon): a favicon.ico icon link, and the apple-touch-icon points at a 180x180 apple-touch-icon.png. Icon links only; no unit-bearing quantity added. 2026-11-30 (small-wins): the pre-paint accent table gains an eighth column, the light-mode meter fill, and sets --accent-meter from it. Colours only, no unit. 2026-12-27 (system appearance): System appearance resolves the browser color scheme before first paint and updates the theme color metadata. Colors only."
     },
     {
       "path": "public/apple-touch-icon.png",
@@ -2809,8 +2809,8 @@
     {
       "path": "src/components/shell/RightCluster.tsx",
       "disposition": "no unit behaviour",
-      "digest": "c954a5186c42462b5561d8cd9015466ce389ecade2b58740a982cf687a23e6ee",
-      "reason": "no unit behaviour: dispositioned under the CORRECTED scan: every unit stem, token, quantity name and canonical field suffix this codebase uses, matched case-insensitively with NO word boundary. The earlier word-boundary version was a floor (it called AnalyticsHelpModal.tsx clean while it renders \"Average MPG:\" to every user) and it was superseded before any disposition in this file was written. This file matched NONE of them. 2026-11-23 fix wave: admin badge hidden from 900 up (it kept English top links from fitting at 1280); no units. 2026-11-26 (ci-test-hygiene): awaits logout and goes to /login only once it worked, toasting when the server could not be reached. Still no unit behaviour."
+      "digest": "fd10b7d108b8885cc3064a77c0c1e1bb9002e82a2b98eeba7a69a395b39469e1",
+      "reason": "no unit behaviour: dispositioned under the CORRECTED scan: every unit stem, token, quantity name and canonical field suffix this codebase uses, matched case-insensitively with NO word boundary. The earlier word-boundary version was a floor (it called AnalyticsHelpModal.tsx clean while it renders \"Average MPG:\" to every user) and it was superseded before any disposition in this file was written. This file matched NONE of them. 2026-11-23 fix wave: admin badge hidden from 900 up (it kept English top links from fitting at 1280); no units. 2026-11-26 (ci-test-hygiene): awaits logout and goes to /login only once it worked, toasting when the server could not be reached. Still no unit behaviour. 2026-12-27 (system appearance): The appearance button gains a monitor icon and translated preference label. No physical quantities or unit formatting."
     },
     {
       "path": "src/components/shell/TopNav.tsx",
@@ -3488,6 +3488,12 @@
       "reason": "no unit behaviour: NEW 2026-10-23 (PR #235 review fixes). Inspection-result translation keys and service category chip tones, moved out of ServiceVisitList so the service line detail shares them. Read in full; no quantity, unit or conversion. 2026-10-23 (review): docblock now says the i18n gate can't follow the map and names the test that checks it. Comment only; no quantity, unit or conversion. 2026-11-05 (rc3 Task 9): SERVICE_ITEM_PARAMS and serviceItemSearch, the ?tab=service&visit=&item= link the Recalls and Warranties tabs open a service line with. Strings; no quantity, unit or conversion."
     },
     {
+      "path": "src/constants/theme.ts",
+      "disposition": "no unit behaviour",
+      "digest": "defb205d6969ce2e7270dd6ad9a8fbb33cd50f2a5322cbc184ed08b1ef23e870",
+      "reason": "Appearance preference types, browser color-scheme media query, validation and cycle order. No unit-bearing quantity."
+    },
+    {
       "path": "src/constants/tollSystems.ts",
       "disposition": "no unit behaviour",
       "digest": "33bbab6ef63808b2d9d0da818e0fa94595dbdee4f4ae4ddad8ef708b47d3d1a2",
@@ -3517,8 +3523,8 @@
     {
       "path": "src/contexts/ThemeContext.tsx",
       "disposition": "no unit behaviour",
-      "digest": "2097752dad01cf5bc44dcf6b10e2ac3989516374bbc61b55cad47b435105d930",
-      "reason": "no unit behaviour: dispositioned under the CORRECTED scan: every unit stem, token, quantity name and canonical field suffix this codebase uses, matched case-insensitively with NO word boundary. The earlier word-boundary version was a floor (it called AnalyticsHelpModal.tsx clean while it renders \"Average MPG:\" to every user) and it was superseded before any disposition in this file was written. This file matched 1 of them; every hit was read in context and none is a unit decision or a unit-bearing quantity."
+      "digest": "9799cb6c4f8a468a04ca6763f34e664edb51b882e98e0d442d23875f94aad158",
+      "reason": "no unit behaviour: dispositioned under the CORRECTED scan: every unit stem, token, quantity name and canonical field suffix this codebase uses, matched case-insensitively with NO word boundary. The earlier word-boundary version was a floor (it called AnalyticsHelpModal.tsx clean while it renders \"Average MPG:\" to every user) and it was superseded before any disposition in this file was written. This file matched 1 of them; every hit was read in context and none is a unit decision or a unit-bearing quantity. 2026-12-27 (system appearance): System appearance subscribes to browser color-scheme changes; preference storage and semantic color classes only. 2026-12-27 (cross-tab theme): adds readStored, which takes the stored appearance without writing it back. Appearance only; no unit behaviour."
     },
     {
       "path": "src/contexts/UnitSession.tsx",
@@ -3940,8 +3946,8 @@
     {
       "path": "src/hooks/useSavePersonalPreference.ts",
       "disposition": "no unit behaviour",
-      "digest": "69cd7aac53b78f491f6324c647d5de18796809b420f95a42489739603734b356",
-      "reason": "no unit behaviour: saves time format, language or currency to the account or the browser; units have their own route. 2026-09-24 (dashboard order): the field union gains dashboard_sort, an order name. Still no unit behaviour. 2026-09-24 (storage event): the browser-save event now carries newValue and storageArea. Still no unit behaviour. 2026-10-07 (country setting, #211): the field union gains `country` and `inspection_auto_schedule`; no unit field. 2026-11-04 (date format preference): dates format with getActiveDateLocale() (en-GB for day-first English); no quantity, unit or number formatting touched. Still no unit behaviour. 2026-12-10 (number format #332): the field union gains decimal_separator. Still no unit behaviour. 2026-12-10 (number format #332): null clears a clearable preference (removeItem with no account); no unit. 2026-12-10 (number format #332): applies the PUT reply before the reload; no unit. 2026-12-10 (number format #332): 2026-12-10 #332 R2-M1: applies the saved field from the reply; no unit behaviour. 2026-12-26 (cross-tab prefs): a signed-in save writes a timestamp to PERSONAL_PREFS_SAVED_KEY so the other open tabs reload the user. Still no unit behaviour. 2026-12-26 (cross-tab prefs, fix round 1): the ping value is the time plus a module counter, so two saves in one millisecond still differ; no account data. Still no unit behaviour. 2026-12-26 (cross-tab prefs, fix round 2): the ping value is the time plus a random part (crypto.getRandomValues) instead of a module counter, so two tabs never write the same value; no account data. Still no unit behaviour."
+      "digest": "6362173b24c39eb1d80370f9f109f714fe507cf8bb8eb22939be0ab0cb742942",
+      "reason": "no unit behaviour: saves time format, language or currency to the account or the browser; units have their own route. 2026-09-24 (dashboard order): the field union gains dashboard_sort, an order name. Still no unit behaviour. 2026-09-24 (storage event): the browser-save event now carries newValue and storageArea. Still no unit behaviour. 2026-10-07 (country setting, #211): the field union gains `country` and `inspection_auto_schedule`; no unit field. 2026-11-04 (date format preference): dates format with getActiveDateLocale() (en-GB for day-first English); no quantity, unit or number formatting touched. Still no unit behaviour. 2026-12-10 (number format #332): the field union gains decimal_separator. Still no unit behaviour. 2026-12-10 (number format #332): null clears a clearable preference (removeItem with no account); no unit. 2026-12-10 (number format #332): applies the PUT reply before the reload; no unit. 2026-12-10 (number format #332): 2026-12-10 #332 R2-M1: applies the saved field from the reply; no unit behaviour. 2026-12-26 (cross-tab prefs): a signed-in save writes a timestamp to PERSONAL_PREFS_SAVED_KEY so the other open tabs reload the user. Still no unit behaviour. 2026-12-26 (cross-tab prefs, fix round 1): the ping value is the time plus a module counter, so two saves in one millisecond still differ; no account data. Still no unit behaviour. 2026-12-26 (cross-tab prefs, fix round 2): the ping value is the time plus a random part (crypto.getRandomValues) instead of a module counter, so two tabs never write the same value; no account data. Still no unit behaviour. 2026-12-27 (cross-tab theme): the ping write moved to announcePersonalPrefsSaved in utils/personalPrefsPing.ts so the theme save can share it; what is written and when are unchanged. Still no unit behaviour."
     },
     {
       "path": "src/hooks/useServerReachable.ts",
@@ -3968,14 +3974,14 @@
     {
       "path": "src/hooks/useThemePreference.ts",
       "disposition": "no unit behaviour",
-      "digest": "0a828f586d870ad1b9daf160e6c9d6d39a585da45ef411b83bcb85013e5b1d59",
-      "reason": "no unit behaviour: dispositioned under the CORRECTED scan: every unit stem, token, quantity name and canonical field suffix this codebase uses, matched case-insensitively with NO word boundary. The earlier word-boundary version was a floor (it called AnalyticsHelpModal.tsx clean while it renders \"Average MPG:\" to every user) and it was superseded before any disposition in this file was written. This file matched NONE of them."
+      "digest": "3d3916a4ab9e2ba6ae5c4af429ba5f4f8fce75c99c96ba86c878b4fbb1428cf2",
+      "reason": "no unit behaviour: dispositioned under the CORRECTED scan: every unit stem, token, quantity name and canonical field suffix this codebase uses, matched case-insensitively with NO word boundary. The earlier word-boundary version was a floor (it called AnalyticsHelpModal.tsx clean while it renders \"Average MPG:\" to every user) and it was superseded before any disposition in this file was written. This file matched NONE of them. 2026-12-27 (system appearance): Cycles appearance preferences and serializes account preference writes. No quantity or unit handling. 2026-12-27 (system appearance review): Uses the latest PUT reply to update the saved appearance preference without a reload race. No quantities or unit handling. 2026-12-27 (cross-tab theme): drops a queued save once the signed-in account changes, marks the newest pick while its save runs, and pings the other tabs after a save. Still no unit behaviour."
     },
     {
       "path": "src/hooks/useThemeSync.ts",
       "disposition": "no unit behaviour",
-      "digest": "e671d2d3266e2cb8ef1be9d375859cd01d9854a7bb70999e12d6795eea24e29b",
-      "reason": "no unit behaviour: dispositioned under the CORRECTED scan: every unit stem, token, quantity name and canonical field suffix this codebase uses, matched case-insensitively with NO word boundary. The earlier word-boundary version was a floor (it called AnalyticsHelpModal.tsx clean while it renders \"Average MPG:\" to every user) and it was superseded before any disposition in this file was written. This file matched NONE of them."
+      "digest": "514e1f6a421be0c7a581b20484d8eea92267ad62b0d89447b739a20177d3b1b9",
+      "reason": "no unit behaviour: dispositioned under the CORRECTED scan: every unit stem, token, quantity name and canonical field suffix this codebase uses, matched case-insensitively with NO word boundary. The earlier word-boundary version was a floor (it called AnalyticsHelpModal.tsx clean while it renders \"Average MPG:\" to every user) and it was superseded before any disposition in this file was written. This file matched NONE of them. 2026-12-27 (system appearance): Accepts the system appearance preference from the account. No quantity or unit handling. 2026-12-27 (system appearance review): Documents the latest-reply preference synchronization. No unit behavior. 2026-12-27 (cross-tab theme): a pick still being saved wins over a reloaded account theme, and with sign-in off it follows the theme storage key. Still no unit behaviour."
     },
     {
       "path": "src/hooks/useTimeFormat.ts",
@@ -4074,8 +4080,8 @@
     {
       "path": "src/locales/en/nav.json",
       "disposition": "no unit behaviour",
-      "digest": "888d8cad4dea2943bf3115bda78d9174a252156bc72fd753375759a6015efb81",
-      "reason": "no unit behaviour: dispositioned under the CORRECTED scan: every unit stem, token, quantity name and canonical field suffix this codebase uses, matched case-insensitively with NO word boundary. The earlier word-boundary version was a floor (it called AnalyticsHelpModal.tsx clean while it renders \"Average MPG:\" to every user) and it was superseded before any disposition in this file was written. This file matched NONE of them. Re-reviewed 2026-09-19 (household insurance, migration 107): added the insurance nav label; money, dates and text only, still no unit-bearing quantity. 2026-11-01 (b12 T9): adds more (\"More\"), the phone tab bar's More button and drawer title. A navigation word; still no unit-bearing quantity. 2026-11-26 (ci-test-hygiene): adds logoutFailed, the toast when logout could not reach the server. No unit-bearing quantity. 2026-11-26 (ci-test-hygiene): logoutFailed reworded to not name a cause. No unit-bearing text. 2026-11-27 (backend-ui-hygiene): adds notificationsLoadError, the bell's could-not-load line. No unit text. 2026-11-30 (small-wins): searchTypePolicy added, and the search hint and no-results copy name insurers and policy numbers. No unit word."
+      "digest": "121c0cb582f38ee6876ab93937da1525c96a116d9782625c6c9c20acc5bbaef4",
+      "reason": "no unit behaviour: dispositioned under the CORRECTED scan: every unit stem, token, quantity name and canonical field suffix this codebase uses, matched case-insensitively with NO word boundary. The earlier word-boundary version was a floor (it called AnalyticsHelpModal.tsx clean while it renders \"Average MPG:\" to every user) and it was superseded before any disposition in this file was written. This file matched NONE of them. Re-reviewed 2026-09-19 (household insurance, migration 107): added the insurance nav label; money, dates and text only, still no unit-bearing quantity. 2026-11-01 (b12 T9): adds more (\"More\"), the phone tab bar's More button and drawer title. A navigation word; still no unit-bearing quantity. 2026-11-26 (ci-test-hygiene): adds logoutFailed, the toast when logout could not reach the server. No unit-bearing quantity. 2026-11-26 (ci-test-hygiene): logoutFailed reworded to not name a cause. No unit-bearing text. 2026-11-27 (backend-ui-hygiene): adds notificationsLoadError, the bell's could-not-load line. No unit text. 2026-11-30 (small-wins): searchTypePolicy added, and the search hint and no-results copy name insurers and policy numbers. No unit word. 2026-12-27 (system appearance): Adds Light, Dark, and System appearance labels; no unit terms or quantity interpolation."
     },
     {
       "path": "src/locales/en/settings.json",
@@ -4958,10 +4964,16 @@
       "reason": "no unit behaviour: dispositioned under the CORRECTED scan: every unit stem, token, quantity name and canonical field suffix this codebase uses, matched case-insensitively with NO word boundary. The earlier word-boundary version was a floor (it called AnalyticsHelpModal.tsx clean while it renders \"Average MPG:\" to every user) and it was superseded before any disposition in this file was written. This file matched 1 of them; every hit was read in context and none is a unit decision or a unit-bearing quantity. 2026-11-04 (date format preference): dates format with getActiveDateLocale() (en-GB for day-first English); no quantity, unit or number formatting touched. Still no unit behaviour. 2026-12-10 (number format #332): Task 6: an eslint-disable comment on the Date toLocaleString. No behaviour change. 2026-12-25 (ethanol blend Task 7 fix 1): formatTime formats in getActiveDateLocale(), the app's language and date format, as formatDateTime already did, rather than the browser's locale. A time of day; no unit behaviour. 2026-12-25 (ethanol blend fix wave): formatTime and formatDateTime take an optional timeZone, the browser's when none or a rejected one. A time of day; no unit behaviour."
     },
     {
+      "path": "src/utils/pendingThemePick.ts",
+      "disposition": "no unit behaviour",
+      "digest": "c67fe79a955f9a7b412c9ad04b49d90372b786bbfa123ff685e309ee463058b2",
+      "reason": "2026-12-27 (cross-tab theme): new. Read in full: remembers which account's newest appearance pick is still being saved, so a reload cannot put an earlier one back. No unit, quantity or conversion."
+    },
+    {
       "path": "src/utils/personalPrefsPing.ts",
       "disposition": "no unit behaviour",
-      "digest": "97f17dd9187f6206ada3664a432d4e900cd45d3c820da48c9bb08ca927b9fda2",
-      "reason": "2026-12-26 (cross-tab prefs): new. Read in full: the localStorage key a signed-in preference save writes so the browser's other open tabs reload the user; it holds a timestamp only. No unit, quantity or conversion. 2026-12-26 (cross-tab prefs, fix round 1): doc now says the value is the time and a count, no account data. Still no unit behaviour. 2026-12-26 (cross-tab prefs, fix round 2): doc now says the value is the time and a random part. Still no unit behaviour."
+      "digest": "0b72df3cb651932851b0c57bbc011c98343a35ced43da92814a3128db62d58d7",
+      "reason": "2026-12-26 (cross-tab prefs): new. Read in full: the localStorage key a signed-in preference save writes so the browser's other open tabs reload the user; it holds a timestamp only. No unit, quantity or conversion. 2026-12-26 (cross-tab prefs, fix round 1): doc now says the value is the time and a count, no account data. Still no unit behaviour. 2026-12-26 (cross-tab prefs, fix round 2): doc now says the value is the time and a random part. Still no unit behaviour. 2026-12-27 (cross-tab theme): gains the ping writer moved from useSavePersonalPreference: the time and a random part. Still no unit behaviour."
     },
     {
       "path": "src/utils/postLoginRedirect.ts",

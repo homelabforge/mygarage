@@ -14,6 +14,7 @@ Browser sign-in moves to database-backed sessions. Everyone signs in once after 
 Migrations 172 and 173 are FATAL: startup stops if the session or two-factor schema cannot be applied. Migrations 176 and 177 are FATAL too: startup stops if the inspection reminder columns cannot be added. Migrations 178 and 179 are FATAL as well: startup stops if the tank ethanol column or the fill-up fuels table cannot be added. The first-release `secret.key` file is no longer read; the settings encryption key (`settings.key`) still protects other secrets and now also protects TOTP secrets, so keep it with backups.
 
 ### Added
+- The theme switcher has a System option that follows your device’s light or dark appearance automatically, including changes while the app is open. Existing theme preferences are unchanged.
 - Portugal has a country profile: inspection reminders now follow the Portuguese cadence (4 years, every 2 years to age 8, then yearly, due on the registration day and month, with a re-test 30 days after a failed inspection), with Portuguese pump and tax names, the Bónus/Malus no-claims class, DUA recognition and Via Verde. A Portuguese car no longer falls back to the EU two-year cadence.
 - The Recalls tab can link to an official national register when the country profile names one. Portugal opens the ACAP/IMT RECALL register in a new tab; it is a lookup link only, so no VIN or plate is sent and no result is imported.
 - Local accounts can enroll an authenticator app for two-factor authentication, with one-time recovery codes that can be regenerated from Settings > System > Account security.
@@ -101,6 +102,7 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - Money boxes show the currency's decimals when the app fills them in: an edited fill-up's total reads 11.60, not 11.6, and a gallon price 3.100.
 - Settings > System shows one Family Management button at a time.
 - A setting changed while signed in, like Number Format, now reaches your other open tabs without a reload.
+- A theme change reaches your other open tabs too, signed in or not.
 
 ## [3.12.1] - 2026-12-15
 

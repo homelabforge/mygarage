@@ -1,5 +1,5 @@
 import { Link, useNavigate } from 'react-router-dom'
-import { LogOut, Moon, Sun, User } from 'lucide-react'
+import { LogOut, Monitor, Moon, Sun, User } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { Avatar, Badge, IconButton } from '../ui'
@@ -23,9 +23,15 @@ import { useAuth } from '../../contexts/AuthContext'
  */
 export default function RightCluster() {
   const { t } = useTranslation('nav')
-  const { theme, toggleTheme } = useThemePreference()
+  const { preference, toggleTheme } = useThemePreference()
   const { user, isAuthenticated, isAdmin, logout, authMode } = useAuth()
   const navigate = useNavigate()
+  const themeIcon = { light: Sun, dark: Moon, system: Monitor }[preference]
+  const themeLabel = {
+    light: t('themeMode.light'),
+    dark: t('themeMode.dark'),
+    system: t('themeMode.system'),
+  }[preference]
 
   // Only leave once the server's cleared the session, or the login page would
   // look signed out while the cookie still works.
@@ -38,8 +44,10 @@ export default function RightCluster() {
     <div className="flex items-center gap-2">
       <NavSearch placeholder={t('search')} className="max-nav:hidden w-[150px]" />
       <IconButton
-        icon={theme === 'dark' ? Sun : Moon}
+        icon={themeIcon}
         label={t('themeToggle')}
+        aria-description={themeLabel}
+        title={`${t('themeToggle')}: ${themeLabel}`}
         variant="surface"
         onClick={toggleTheme}
       />

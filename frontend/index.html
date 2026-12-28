@@ -15,9 +15,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png" />
     <title>MyGarage - Vehicle Maintenance Tracker</title>
     <script>
-      // Applies theme + accent before first paint. ThemeProvider renders null
-      // until it has initialized, so without this there is a blank flash on
-      // every load; adding accent would add a wrong-colour flash on top.
+      // Applies the cached theme + accent before React's first paint.
       //
       // This duplicates src/constants/accents.ts because a pre-React inline
       // script cannot import a module. The drift test in
@@ -35,8 +33,14 @@
           };
           var d = document.documentElement;
           var theme = localStorage.getItem('theme');
-          if (theme !== 'light' && theme !== 'dark') theme = 'dark';
+          // Keep this resolution in sync with src/contexts/ThemeContext.tsx.
+          if (theme === 'system') {
+            theme = window.matchMedia?.('(prefers-color-scheme: dark)').matches === false ? 'light' : 'dark';
+          } else if (theme !== 'light') {
+            theme = 'dark';
+          }
           d.classList.add(theme);
+          document.querySelector('meta[name="theme-color"]').content = theme === 'light' ? '#ffffff' : '#0b0e13';
 
           var key = localStorage.getItem('accent');
           var r = A[key] || A.blue;

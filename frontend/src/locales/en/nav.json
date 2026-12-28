@@ -13,6 +13,7 @@
   "about": "About",
   "quickSettings": "Quick settings",
   "themeToggle": "Toggle theme",
+  "themeMode": { "light": "Light", "dark": "Dark", "system": "System" },
   "allSettings": "All settings",
   "appearance": "Appearance",
   "accent": "Accent",

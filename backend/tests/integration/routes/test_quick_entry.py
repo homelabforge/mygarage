@@ -74,23 +74,26 @@ class TestUpdateCurrentUserPreferences:
         assert response.status_code == 200
         assert response.json()["accent_color"] is None
 
-    async def test_update_theme(self, client: AsyncClient, auth_headers, test_user, db_session):
-        """Test that the per-account light/dark theme can be updated and persists."""
+    @pytest.mark.parametrize("theme", ["light", "dark", "system"])
+    async def test_update_theme(
+        self, client: AsyncClient, auth_headers, test_user, db_session, theme
+    ):
+        """Test that the per-account theme preference can be updated and persists."""
         response = await client.put(
             "/api/auth/me",
-            json={"theme": "light"},
+            json={"theme": theme},
             headers=auth_headers,
         )
         assert response.status_code == 200
-        assert response.json()["theme"] == "light"
+        assert response.json()["theme"] == theme
 
         # Verify persisted
         user = await db_session.get(User, test_user["id"])
         await db_session.refresh(user)
-        assert user.theme == "light"
+        assert user.theme == theme
 
     async def test_update_theme_rejects_unsupported(self, client: AsyncClient, auth_headers):
-        """A theme outside the light/dark allowlist is rejected (422)."""
+        """A theme outside the allowlist is rejected (422)."""
         response = await client.put(
             "/api/auth/me",
             json={"theme": "solarized"},

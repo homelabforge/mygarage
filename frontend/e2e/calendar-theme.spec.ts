@@ -123,10 +123,15 @@ async function snapshot(page: Page): Promise<Snapshot> {
 }
 
 async function flipTheme(page: Page, to: Theme): Promise<void> {
-  const saved = page.waitForResponse((r) => r.url().endsWith('/api/auth/me') && r.request().method() === 'PUT')
-  await page.getByRole('button', { name: 'Toggle theme' }).click()
+  const button = page.getByRole('button', { name: 'Toggle theme' })
+  for (let step = 0; step < 3; step++) {
+    const saved = page.waitForResponse((r) => r.url().endsWith('/api/auth/me') && r.request().method() === 'PUT')
+    await button.click()
+    const response = await saved
+    if (response.request().postDataJSON().theme === to) break
+  }
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('theme'))).toBe(to)
   await expect.poll(() => currentTheme(page)).toBe(to)
-  await saved
 }
 
 /** The tokens behind what's on screen, for the theme that's on now. */
@@ -195,6 +200,28 @@ test('a theme switch repaints the mounted calendar both ways and keeps its view 
   expect(back).toEqual(before)
   await expectThemed(page, back)
   await expectPopupThemed(page)
+})
+
+test('System follows appearance changes live and remembers the choice on reload', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.goto('/calendar')
+  await expect(page.locator('.sx__calendar')).toBeVisible({ timeout: 15000 })
+  await flipTheme(page, 'light')
+  const toggle = page.getByRole('button', { name: 'Toggle theme' })
+  const saved = page.waitForResponse((r) => r.url().endsWith('/api/auth/me') && r.request().method() === 'PUT')
+  await toggle.click()
+  expect((await saved).request().postDataJSON().theme).toBe('system')
+  await expect(toggle).toHaveAttribute('aria-description', 'System')
+  await expect(page.locator('html')).toHaveClass(/\bdark\b/)
+
+  await page.emulateMedia({ colorScheme: 'light' })
+  await expect(page.locator('html')).toHaveClass(/\blight\b/)
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#ffffff')
+  await page.reload()
+  await expect(toggle).toHaveAttribute('aria-description', 'System')
+  await expect(page.locator('html')).toHaveClass(/\blight\b/)
+  await flipTheme(page, 'dark')
+  await expect(page.locator('html')).toHaveClass(/\bdark\b/)
 })
 
 /** A rendered event's label colour and the background it actually sits on. */
