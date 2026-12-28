@@ -1,13 +1,15 @@
 """Tokens the browser holds and the database only keeps a digest of.
 
-CSRF tokens and pending SSO links are handed out once in plaintext and stored
-as their SHA-256 hex digest, so someone who can read the database (a backup, a
-stray copy of the file) can't replay what's in it. Every lookup hashes what it
-was given and compares digests.
+CSRF tokens, pending SSO links and 2FA recovery codes are handed out once in
+plaintext and stored as their SHA-256 hex digest, so someone who can read the
+database (a backup, a stray copy of the file) can't replay what's in it. Every
+lookup hashes what it was given and compares digests.
 
-They come from ``secrets.token_urlsafe(48)``, 384 random bits, so a plain
-SHA-256 is enough. A slow password hash buys nothing against a space nobody
-can search (same reasoning as ``widget_auth``).
+CSRF tokens and SSO links come from ``secrets.token_urlsafe(48)``, 384 random
+bits; recovery codes are 80 random bits (``two_factor._new_recovery_code``).
+None of them is a password a person picked, so a plain SHA-256 is enough. A
+slow password hash buys nothing against a space nobody can search (same
+reasoning as ``widget_auth``).
 """
 
 import hashlib
@@ -26,7 +28,7 @@ TOKEN_BYTES = 48
 
 def hash_token(token: str) -> str:
     """Return the SHA-256 hex digest of a random token, the form the database keeps."""
-    # codeql[py/weak-sensitive-data-hashing] - 384-bit random token, not a password; see module docstring.
+    # codeql[py/weak-sensitive-data-hashing] - random token (80 to 384 bits), not a password; see module docstring.
     return hashlib.sha256(token.encode()).hexdigest()
 
 

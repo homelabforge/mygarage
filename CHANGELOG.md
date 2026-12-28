@@ -103,6 +103,7 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - Settings > System shows one Family Management button at a time.
 - A setting changed while signed in, like Number Format, now reaches your other open tabs without a reload.
 - A theme change reaches your other open tabs too, signed in or not.
+- The audit log line escapes control characters in usernames and resource ids, so a crafted value can't add a fake line to the server log.
 
 ## [3.12.1] - 2026-12-15
 
