@@ -56,11 +56,13 @@ import {
   type FuelReceiptDraft,
 } from '../hooks/queries/useFuelRecords'
 import { useUnitPreference } from '../hooks/useUnitPreference'
+import { useCurrencyDigits } from '../hooks/useCurrencyDigits'
 import { useAuth } from '../contexts/AuthContext'
 import { UnitFormatter } from '../utils/units'
 import {
   canonicalFromPriceField,
   LITERS_WIRE_DECIMALS,
+  priceBoxDigits,
   readNumber,
   seedPriceField,
   storedPriceBasis,
@@ -364,6 +366,7 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
   const [vehicleUsageUnit, setVehicleUsageUnit] = useState<string>('distance')
   const [vehicleSecondaryUsageEnabled, setVehicleSecondaryUsageEnabled] = useState<boolean>(false)
   const { units } = useUnitPreference()
+  const moneyDigits = useCurrencyDigits()
   const locale = useLanguageLocale()
   // Per-quantity adapters. The binary `system` is D8-collapsed from VOLUME, so
   // it cannot answer for the odometer or the outside temperature: a client
@@ -2261,7 +2264,10 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
             <Field id="price_per_unit" label={priceLabel} error={errors.price_per_unit}>
               <CurrencyInput
                 id="price_per_unit"
-                {...registerDecimal(register, 'price_per_unit')}
+                {...registerDecimal(register, 'price_per_unit', {
+                  // Read at write time, not render: a receipt can flip the basis in the same tick it writes the price.
+                  minFractionDigits: () => priceBoxDigits(getValues('price_basis'), moneyDigits),
+                })}
                 placeholder={
                   // Only per volume and per kWh have an example; a per-gallon number under "per tank" or "per lb" misleads.
                   priceBasis === 'per_kwh'
@@ -2365,11 +2371,11 @@ function FuelRecordForm({ vin, record, onClose, onSuccess }: FuelRecordFormProps
 
           <div className="grid grid-cols-2 gap-4">
             <Field id="rebate" label={t('fuel.rebate')} error={errors.rebate} hint={t('fuel.rebateHint')}>
-              <CurrencyInput id="rebate" {...registerDecimal(register, 'rebate')} placeholder="0.00" invalid={!!errors.rebate} disabled={isSubmitting} />
+              <CurrencyInput id="rebate" {...registerDecimal(register, 'rebate', { minFractionDigits: moneyDigits })} placeholder="0.00" invalid={!!errors.rebate} disabled={isSubmitting} />
             </Field>
             {!linesMode && (
               <Field id="cost" label={t('common:totalCost')} error={errors.cost} hint={t('fuel.autoCalculatedHint')}>
-                <CurrencyInput id="cost" {...registerDecimal(register, 'cost')} placeholder="42.99" invalid={!!errors.cost} disabled={isSubmitting} />
+                <CurrencyInput id="cost" {...registerDecimal(register, 'cost', { minFractionDigits: moneyDigits })} placeholder="42.99" invalid={!!errors.cost} disabled={isSubmitting} />
               </Field>
             )}
           </div>

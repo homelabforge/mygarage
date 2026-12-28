@@ -15,6 +15,7 @@ import FormModalWrapper from '../FormModalWrapper'
 import { Button, Field, Input, NumberInput, registerDecimal } from '../ui'
 import { makeRenewSchema, type RenewFormData } from '../../schemas/insurance'
 import { useRenewInsurancePolicy } from '../../hooks/queries/useInsuranceRecords'
+import { useCurrencyDigits } from '../../hooks/useCurrencyDigits'
 import { addDaysToIsoDate, formatDateForInput } from '../../utils/dateUtils'
 import { getActionErrorMessage } from '../../utils/httpErrorHandler'
 import type { InsurancePolicy } from '../../types/insurance'
@@ -30,6 +31,7 @@ const DAY_MS = 86_400_000
 export default function RenewPolicyDialog({ policy, onClose, onSuccess }: RenewPolicyDialogProps) {
   const { t } = useTranslation('forms')
   const renewMutation = useRenewInsurancePolicy()
+  const moneyDigits = useCurrencyDigits()
   // The next term starts where this one ends and runs the same length.
   const start = formatDateForInput(policy.end_date)
   const schema = useMemo(() => makeRenewSchema(t, start), [t, start])
@@ -100,7 +102,7 @@ export default function RenewPolicyDialog({ policy, onClose, onSuccess }: RenewP
         >
           <NumberInput
             id="renew_premium"
-            {...registerDecimal(register, 'premium_amount')}
+            {...registerDecimal(register, 'premium_amount', { minFractionDigits: moneyDigits })}
             invalid={!!errors.premium_amount}
             disabled={isSubmitting}
           />

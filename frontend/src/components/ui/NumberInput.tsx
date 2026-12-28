@@ -10,7 +10,7 @@ import type {
 } from 'react-hook-form'
 import Input from './Input'
 import { getActiveDecimalMark, onDecimalMarkChange, type DecimalMark } from '@/constants/i18n'
-import { isPlainDecimal, parseDecimalInput, toInputText, toReadersNotation, withOtherMark, writtenWith } from '@/utils/decimalInput'
+import { isPlainDecimal, parseDecimalInput, toInputText, toPaddedInputText, toReadersNotation, withOtherMark, writtenWith } from '@/utils/decimalInput'
 import { INVALID_NUMBER } from '@/schemas/shared'
 
 interface NumberInputProps extends Omit<ComponentProps<typeof Input>, 'type' | 'inputMode'> {
@@ -95,6 +95,9 @@ const mounted = new Map<HTMLInputElement, () => void>()
 /** Boxes whose `value` setter registerDecimal already wraps. */
 const wrapped = new WeakSet<HTMLInputElement>()
 
+/** How many decimals, at least, code writes into each money or price box. Plain boxes aren't in here. */
+const shownDigits = new WeakMap<HTMLInputElement, () => number | undefined>()
+
 function perForm<V>(store: WeakMap<object, Map<string, V>>, register: object): Map<string, V> {
   let map = store.get(register)
   if (map === undefined) {
@@ -108,15 +111,20 @@ function perForm<V>(store: WeakMap<object, Map<string, V>>, register: object): M
  * A value code is putting in a box, as the reader would type it, or null when
  * it isn't a number (blank, unreadable text). `String(n)` text goes the same
  * way as the number, since user-event hands the setter strings; padded text
- * like `45.500` keeps its digits.
+ * like `45.500` keeps its digits. With `digits` it pads to at least that many
+ * places, never rounds.
  */
-function codeWrite(raw: unknown): Written | null {
-  if (typeof raw === 'number') return { raw, text: toInputText(raw), value: raw }
+function codeWrite(raw: unknown, digits?: number): Written | null {
+  const asText = (n: number): string => (digits === undefined ? toInputText(n) : toPaddedInputText(n, digits))
+  if (typeof raw === 'number') return { raw, text: asText(raw), value: raw }
   if (typeof raw !== 'string' || raw === '') return null
   const value = Number(raw)
-  if (String(value) === raw) return { raw, text: toInputText(value), value }
+  if (String(value) === raw) return { raw, text: asText(value), value }
   return isPlainDecimal(raw) ? { raw, text: toReadersNotation(raw), value } : null
 }
+
+/** True while the mark listener puts the user's own text back, so the setter doesn't pad it. */
+let writingTyped = false
 
 /**
  * Wrap this box's `value` setter, React's value tracker included, so whatever
@@ -151,7 +159,7 @@ function writeInReadersNotation(box: HTMLInputElement): void {
         return
       }
       userText.set(this, null)
-      const code = codeWrite(value)
+      const code = codeWrite(value, writingTyped ? undefined : shownDigits.get(this)?.())
       if (code === null) {
         written.delete(this)
         lastRead.set(this, readText(String(value ?? ''), getActiveDecimalMark()))
@@ -200,8 +208,11 @@ function listenForMarkChanges(): void {
           continue
         } else {
           // The setter keeps this text as it is: its separator is the new mark now.
+          // It's still the user's text, so it goes in with no padding.
           const swapped = withOtherMark(text)
+          writingTyped = true
           box.value = swapped
+          writingTyped = false
           written.delete(box)
           userText.set(box, swapped)
           lastRead.set(box, readText(swapped, mark))
@@ -241,6 +252,10 @@ function listenForMarkChanges(): void {
  * mark. So an edit form can't save a 1.779 price as 1779, whether it's left
  * alone or has a digit changed.
  *
+ * `minFractionDigits`, a count or a getter asked at each write, pads what code
+ * writes to at least that many places (a seeded 11.6 shows `11.60`), never
+ * what the user types, and the form still holds the number.
+ *
  * When the mark changes with the form open, every box keeps its number: an
  * untouched one moves to the new notation, and typed `1.779` becomes `1,779`.
  * Typed text the "Read as" hint was up for is read again instead, since that's
@@ -250,8 +265,11 @@ function listenForMarkChanges(): void {
 export function registerDecimal<T extends FieldValues>(
   register: UseFormRegister<T>,
   name: FieldPath<T>,
-  options?: Omit<RegisterOptions<T, FieldPath<T>>, 'setValueAs' | 'valueAsNumber' | 'valueAsDate' | 'min' | 'max'>
+  decimalOptions?: Omit<RegisterOptions<T, FieldPath<T>>, 'setValueAs' | 'valueAsNumber' | 'valueAsDate' | 'min' | 'max'> & {
+    minFractionDigits?: number | (() => number | undefined)
+  }
 ): UseFormRegisterReturn {
+  const { minFractionDigits, ...options } = decimalOptions ?? {}
   listenForMarkChanges()
   const boxOf = perForm(boxes, register)
   const parkedText = perForm(parked, register)
@@ -323,6 +341,8 @@ export function registerDecimal<T extends FieldValues>(
         if (waiting !== undefined && !unreadableText.has(instance)) unreadableText.set(instance, waiting)
         parkedText.delete(name)
         boxOf.set(name, instance)
+        if (minFractionDigits === undefined) shownDigits.delete(instance)
+        else shownDigits.set(instance, typeof minFractionDigits === 'number' ? () => minFractionDigits : minFractionDigits)
         // Read again the way a change reads it, for a mark change that moves its number.
         mounted.set(instance, () => void registered.onChange({ target: instance, type: 'change' }))
         writeInReadersNotation(instance)

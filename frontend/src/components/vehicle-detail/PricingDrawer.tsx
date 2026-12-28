@@ -7,9 +7,11 @@ import { Button, Field, Input, NumberInput } from '../ui'
 import vehicleService from '../../services/vehicleService'
 import { withoutFieldError } from '../../utils/apiFormErrors'
 import { moneyTextError } from '../../schemas/shared'
-import { parseOptionalDecimal, toReadersNotation } from '../../utils/decimalInput'
+import { parseOptionalDecimal, toPaddedInputText, toReadersNotation } from '../../utils/decimalInput'
 import { unitFieldUnchanged } from '../../utils/unitFormat'
 import { str, dateStr, emptyToNull } from '../../utils/formUtils'
+import { num } from '../../utils/wireNumber'
+import { useCurrencyDigits } from '../../hooks/useCurrencyDigits'
 import type { Vehicle, VehicleUpdate } from '../../types/vehicle'
 
 interface PricingDrawerProps {
@@ -69,10 +71,17 @@ function seedForm(v: Vehicle): PricingForm {
   }
 }
 
-/** The seeded form as the boxes show it: money written the reader's way. */
-function shownForm(seeded: PricingForm): PricingForm {
+/**
+ * The seeded form as the boxes show it: money written the reader's way, at the
+ * currency's digits. A blank or text that isn't a number shows as stored.
+ */
+function shownForm(seeded: PricingForm, digits: number): PricingForm {
   const shown = { ...seeded }
-  for (const key of PRICE_FIELDS) shown[key] = toReadersNotation(seeded[key])
+  for (const key of PRICE_FIELDS) {
+    const amount = num(seeded[key])
+    shown[key] =
+      amount !== null && Number.isFinite(amount) ? toPaddedInputText(amount, digits) : toReadersNotation(seeded[key])
+  }
   return shown
 }
 
@@ -91,6 +100,7 @@ const isPriceField = (key: keyof PricingForm): key is PriceField => (PRICE_FIELD
  */
 export default function PricingDrawer({ open, onClose, vehicle, vin, onUpdated }: PricingDrawerProps) {
   const { t } = useTranslation('vehicles')
+  const moneyDigits = useCurrencyDigits()
   const [form, setForm] = useState<PricingForm>(EMPTY_FORM)
   const [errors, setErrors] = useState<Partial<Record<PriceField, string>>>({})
   const [saving, setSaving] = useState(false)
@@ -103,7 +113,7 @@ export default function PricingDrawer({ open, onClose, vehicle, vin, onUpdated }
     if (open) {
       const seeded = seedForm(vehicle)
       seededRef.current = seeded
-      setForm(shownForm(seeded))
+      setForm(shownForm(seeded, moneyDigits))
       setErrors({})
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

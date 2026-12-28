@@ -101,13 +101,32 @@ class SettingsService:
             SecretUnreadableError: The row holds ciphertext that can't be
                 decrypted, so the caller must stop rather than go unauthenticated.
         """
-        setting = await SettingsService.get(db, key)
+        return SettingsService.secret_of(await SettingsService.get(db, key))
+
+    @staticmethod
+    def secret_of(setting: Setting | None) -> str | None:
+        """``get_secret`` for a row already read: None for no row, else the
+        plaintext. Raises ``SecretUnreadableError`` as it does."""
         if setting is None:
             return None
         result = setting.decrypted()
         if result.unreadable:
-            raise SecretUnreadableError(key)
+            raise SecretUnreadableError(setting.key)
         return result.plaintext
+
+    @staticmethod
+    async def read_together(db: AsyncSession, *keys: str) -> dict[str, Setting]:
+        """``keys`` as ONE SELECT saw them, for values that must agree with each
+        other (an endpoint and its API key): a save can land between two reads.
+
+        It selects the columns rather than the rows, so a row this session
+        loaded earlier can't hand back its old value from the identity map.
+        Returns unattached copies by key; a key with no row is left out.
+        """
+        result = await db.execute(
+            select(Setting.key, Setting.stored_value).where(Setting.key.in_(keys))
+        )
+        return {key: Setting(key=key, stored_value=stored) for key, stored in result.all()}
 
     @staticmethod
     async def get_bool(db: AsyncSession, key: str, default: bool = False) -> bool:

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, type ReactNode } from 'react'
+import { useState, useEffect, useCallback, useRef, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { CheckCircle, AlertCircle, Plug, Shield, Radio, HelpCircle, Webhook, Sparkles, Settings, Fuel, ScanSearch } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
@@ -183,6 +183,13 @@ function IntegrationsAdminView(): React.ReactElement {
   const [llmTesting, setLlmTesting] = useState(false)
   const [autorefTesting, setAutorefTesting] = useState(false)
 
+  // The loader reads t through a ref. A new t comes with every language or
+  // number format change, and reloading then would wipe unsaved edits.
+  const tRef = useRef(t)
+  useEffect(() => {
+    tRef.current = t
+  }, [t])
+
   const loadSettings = useCallback(async () => {
     try {
       const response = await api.get('/settings')
@@ -221,11 +228,11 @@ function IntegrationsAdminView(): React.ReactElement {
       setLoadedFormData(newFormData)
     } catch {
       // Removed console.error
-      setMessage({ type: 'error', text: t('integrations.loadError') })
+      setMessage({ type: 'error', text: tRef.current('integrations.loadError') })
     } finally {
       setLoading(false)
     }
-  }, [t])
+  }, [])
 
   useEffect(() => {
     loadSettings()

@@ -12,7 +12,8 @@ import MaintenanceTypeSelect from './MaintenanceTypeSelect'
 import RecurrenceFields from './RecurrenceFields'
 import { Badge, Chip, Select, useCombobox, type SelectOption } from './ui'
 import { useCurrencyPreference } from '../hooks/useCurrencyPreference'
-import { readTextWith, readTypedNumber, toInputText } from '../utils/decimalInput'
+import { useCurrencyDigits } from '../hooks/useCurrencyDigits'
+import { readTextWith, readTypedNumber, toPaddedInputText } from '../utils/decimalInput'
 import { useMarkCarry } from '@/hooks/useMarkCarry'
 
 // Service suggestions per category. Module scope can't reach `t`, so these are
@@ -96,9 +97,11 @@ export default function LineItemEditor({
 }: LineItemEditorProps) {
   const { t } = useTranslation('vehicles')
   const { formatCurrency } = useCurrencyPreference()
+  const moneyDigits = useCurrencyDigits()
   // The cost as typed. The item holds the number it reads as (NaN when it
-  // doesn't), and ServiceVisitForm's line-item check says so on save.
-  const [costText, setCostText] = useState(() => (item.cost == null ? '' : toInputText(item.cost)))
+  // doesn't), and ServiceVisitForm's line-item check says so on save. A seeded
+  // cost shows the currency's digits.
+  const [costText, setCostText] = useState(() => (item.cost == null ? '' : toPaddedInputText(item.cost, moneyDigits)))
   // Collapsing the line hides the box while its text stays here. Text the old mark
   // read as grouping reads the new way after a switch, and the cost has to follow.
   useMarkCarry((move, mark, before) => {

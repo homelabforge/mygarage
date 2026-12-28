@@ -22,8 +22,8 @@ vi.mock('@/services/api', () => ({
   default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
 }))
 
-// Same reason as SettingsSystemTab.test.tsx: the global setup mock hands back a
-// fresh `t` per call, which re-fires the load effects forever. Pin one.
+// One stable `t` for the file. A new one, like a language change brings, no
+// longer reloads the tab; SettingsTabs.newTranslator.test.tsx covers that.
 vi.mock('react-i18next', () => {
   const stableT = (key: string) => key
   return {
@@ -422,6 +422,20 @@ describe('the LLM card (#211)', () => {
     fireEvent.click(button)
 
     expect(await besideButton(button).findByText('integrations.llmTestFailed')).toBeInTheDocument()
+  })
+})
+
+describe('the settings load error', () => {
+  // Regression guard: the only thing that says the settings never came.
+  it('says so when GET /settings fails', async () => {
+    mockedApi.get.mockImplementation((url: string) => {
+      if (url === '/settings/poi-providers') return Promise.resolve({ data: { providers: PROVIDERS } })
+      if (url === '/settings') return Promise.reject(new Error('down'))
+      return Promise.resolve({ data: { settings: [] } })
+    })
+    renderTab()
+
+    expect(await screen.findByText('integrations.loadError')).toBeInTheDocument()
   })
 })
 

@@ -11,7 +11,9 @@ vi.mock('../../hooks/queries/useFinancingRecords', () => ({
   useCreateFinancingRecord: () => ({ mutateAsync: createMutateAsync }),
   useUpdateFinancingRecord: () => ({ mutateAsync: updateMutateAsync }),
 }))
-vi.mock('../../hooks/useCurrencyPreference', () => ({ useCurrencyPreference: () => ({ currencyCode: 'USD', locale: 'en-US', formatCurrency: vi.fn() }) }))
+// Mutable so the yen test can switch the currency.
+const currency = vi.hoisted(() => ({ code: 'USD' }))
+vi.mock('../../hooks/useCurrencyPreference', () => ({ useCurrencyPreference: () => ({ currencyCode: currency.code, locale: 'en-US', formatCurrency: vi.fn() }) }))
 // VendorSearch fetches vendors; stub it with a clear affordance so tests can
 // simulate the user removing the selected lender (VendorSearch calls onSelect(null) on clear).
 vi.mock('../VendorSearch', () => ({
@@ -26,7 +28,10 @@ vi.mock('../VendorSearch', () => ({
 
 import FinancingRecordForm from '../FinancingRecordForm'
 
-beforeEach(() => vi.clearAllMocks())
+beforeEach(() => {
+  vi.clearAllMocks()
+  currency.code = 'USD'
+})
 
 // A rejection a failed test queued but never used mustn't reach the next one.
 afterEach(dropQueuedOnces(createMutateAsync, updateMutateAsync))
@@ -212,5 +217,32 @@ describe('FinancingRecordForm: a rejected save', () => {
       if (got !== 'field') wrong.push(`${name}: ${got}`)
     }
     expect(wrong).toEqual([])
+  })
+})
+
+describe("FinancingRecordForm: money the app writes shows the currency's decimals", () => {
+  const stored = (amount: string): FinancingRecord => ({
+    id: 6, date: '2026-01-10', category: 'loan_payment', amount, vendor_id: 9, notes: 'y',
+  }) as unknown as FinancingRecord
+
+  const untouchedUpdate = async (): Promise<Record<string, unknown>> => {
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'common:update' }))
+    await waitFor(() => expect(updateMutateAsync).toHaveBeenCalledTimes(1))
+    return updateMutateAsync.mock.calls[0][0]
+  }
+
+  it('an edit shows the stored amount with its cents, and the untouched Update sends 300', async () => {
+    render(<FinancingRecordForm vin="V1" record={stored('300.00')} onClose={vi.fn()} onSuccess={vi.fn()} />)
+    expect(screen.getByLabelText('common:amount *')).toHaveValue('300.00')
+    expect(await untouchedUpdate()).toMatchObject({ amount: 300 })
+  })
+
+  it('yen: a stored amount of 30000 shows no cents, and the untouched Update sends 30000', async () => {
+    // Guard: main shows 30000 too, but a box stuck at 2 places doesn't.
+    currency.code = 'JPY'
+    render(<FinancingRecordForm vin="V1" record={stored('30000')} onClose={vi.fn()} onSuccess={vi.fn()} />)
+    expect(screen.getByLabelText('common:amount *')).toHaveValue('30000')
+    expect(await untouchedUpdate()).toMatchObject({ amount: 30000 })
   })
 })

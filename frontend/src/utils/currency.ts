@@ -37,3 +37,28 @@ export function getCurrencySymbol(currencyCode: string, locale: string = 'en-US'
     return currencyCode
   }
 }
+
+const digitsCache = new Map<string, number>()
+
+/** Intl's own digits for the currency, or 2 when Intl won't build it, as formatCurrency falls back. */
+function readCurrencyDigits(currencyCode: string, locale: string): number {
+  try {
+    return cachedCurrencyFormat(locale, currencyCode, CURRENCY_DIGITS).resolvedOptions().maximumFractionDigits ?? 2
+  } catch {
+    return 2
+  }
+}
+
+/**
+ * The fraction digits a currency is written with: 2 for dollars, 0 for yen.
+ * Read off the formatter formatCurrency uses, so a box and a formatted amount
+ * agree. A code Intl doesn't know gets 2, as formatCurrency's fallback does.
+ */
+export function currencyFractionDigits(currencyCode: string, locale: string = 'en-US'): number {
+  const key = `${locale}|${currencyCode}`
+  const cached = digitsCache.get(key)
+  if (cached !== undefined) return cached
+  const digits = readCurrencyDigits(currencyCode, locale)
+  digitsCache.set(key, digits)
+  return digits
+}

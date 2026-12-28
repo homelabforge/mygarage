@@ -39,7 +39,7 @@ export default function SettingsFilesTab(): React.ReactElement {
   const { t } = useTranslation('settings')
   const [loading, setLoading] = useState(true)
   const { triggerSave, registerSaveHandler, unregisterSaveHandler } = useSettings()
-  const [loadError, setLoadError] = useState<string | null>(null)
+  const [loadFailed, setLoadFailed] = useState(false)
   // The limits in force, read-only: set on the server, not in this tab. Still
   // null once loading is done means the fetch failed, and the card says so
   // instead of showing numbers that may not be the ones in force.
@@ -51,6 +51,8 @@ export default function SettingsFilesTab(): React.ReactElement {
   })
   const [loadedFormData, setLoadedFormData] = useState<typeof formData | null>(null)
 
+  // Loads once, and leaves t out on purpose: a new t comes with every language
+  // or number format change, and reloading then would wipe unsaved edits.
   const loadSettings = useCallback(async () => {
     const [settingsResult, limitsResult] = await Promise.allSettled([
       api.get<SettingsResponse>('/settings'),
@@ -68,15 +70,13 @@ export default function SettingsFilesTab(): React.ReactElement {
       }
       setFormData(newFormData)
       setLoadedFormData(newFormData)
-      // A reload that works takes back the error a failed one left.
-      setLoadError(null)
     } else {
-      setLoadError(t('files.loadError'))
+      setLoadFailed(true)
     }
 
     setLimits(limitsResult.status === 'fulfilled' ? limitsResult.value.data : null)
     setLoading(false)
-  }, [t])
+  }, [])
 
   useEffect(() => {
     loadSettings()
@@ -134,9 +134,9 @@ export default function SettingsFilesTab(): React.ReactElement {
   return (
     <div className="space-y-6">
       {/* The settings read failed. */}
-      {loadError && (
+      {loadFailed && (
         <div className="p-4 rounded-lg border bg-danger-500/10 border-danger-500 text-danger-500">
-          {loadError}
+          {t('files.loadError')}
         </div>
       )}
 

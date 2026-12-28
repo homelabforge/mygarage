@@ -35,6 +35,7 @@ vi.mock('../../hooks/queries/useDEFRecords', () => ({
   useUpdateDEFRecord: () => ({ mutateAsync: updateMock }),
 }))
 vi.mock('../../hooks/useCurrencySymbol', () => ({ useCurrencySymbol: () => '$' }))
+vi.mock('../../hooks/useCurrencyDigits', () => ({ useCurrencyDigits: () => 2 }))
 
 // `system` is DERIVED from `units`, exactly as the real hook derives it
 // (`binarySystemFor(units.volume)`), per commit `e3f834f`. A mock that pinned
@@ -100,7 +101,7 @@ describe('DEFRecordForm — the odometer follows the distance token', () => {
 
     expect(field('odometer_km').value).toBe('45000')
     expect(field('liters').value).toBe('5.5')
-    expect(field('price_per_unit').value).toBe('4.5')
+    expect(field('price_per_unit').value).toBe('4.500')
 
     expect(labelText('odometer_km')).toBe('common:mileage (mi)')
     expect(labelText('liters')).toBe('L')

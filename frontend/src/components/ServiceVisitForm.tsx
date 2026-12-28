@@ -29,7 +29,7 @@ import { useUnitPreference } from '../hooks/useUnitPreference'
 import { useUnitFormat } from '../hooks/useUnitFormat'
 import { useLatestMileage } from '../hooks/useLatestMileage'
 import { canonicalFromTypedUnitField, seedUnitField, type UnitFieldOrigin } from '../utils/unitFormat'
-import { readTextWith, readTypedNumber, toInputText } from '../utils/decimalInput'
+import { readTextWith, readTypedNumber, toInputText, toPaddedInputText } from '../utils/decimalInput'
 import { movedTexts, useMarkCarry } from '@/hooks/useMarkCarry'
 import { readNumber } from '../utils/decimalSafe'
 import { supplyDisplayUnit, toCanonical, toDisplay, type SupplyUnit } from '../utils/supplyUnits'
@@ -42,6 +42,7 @@ import { Badge, Button, Chip, Field, Input, NumberInput, Textarea, Mono, type Se
 import CurrencyInput from './common/CurrencyInput'
 import { formatCurrency, formatCurrencyZero } from '../utils/formatUtils'
 import { useCurrencyPreference } from '../hooks/useCurrencyPreference'
+import { useCurrencyDigits } from '../hooks/useCurrencyDigits'
 import { formatDateForInput } from '@/utils/dateUtils'
 import { withUnitSession } from '../contexts/UnitSession'
 
@@ -145,8 +146,12 @@ const isRefField = (field: string): field is RefField => REF_FIELDS.some((ref) =
 const recallIsFree = (recall: Recall, visitId: number | undefined): boolean =>
   recall.linked_visit == null || recall.linked_visit.visit_id === visitId
 
-/** A seeded number as box text, the reader's way. It's only parsed once the user edits it; until then formData keeps the number. */
-const textOf = (value: number | undefined): string => (value == null ? '' : toInputText(value))
+/**
+ * A seeded number as box text, the reader's way. It's only parsed once the user edits it; until then formData keeps the number.
+ * Money passes its currency's digits and gets padded to them.
+ */
+const textOf = (value: number | undefined, digits?: number): string =>
+  value == null ? '' : digits === undefined ? toInputText(value) : toPaddedInputText(value, digits)
 
 function ServiceVisitForm({
   vin,
@@ -156,6 +161,7 @@ function ServiceVisitForm({
   onSuccess,
 }: ServiceVisitFormProps) {
   const { t } = useTranslation('forms')
+  const moneyDigits = useCurrencyDigits()
   const isEdit = !!visit
   // `system` only feeds the supply unit pin below, and only matters there for a
   // supply with no stored unit yet (supplyDisplayUnit's legacy qt/L pick). The
@@ -348,9 +354,9 @@ function ServiceVisitForm({
   const [numberText, setNumberText] = useState<Record<NumericVisitField, string>>(() => ({
     odometer_km: odometerOrigin.display,
     engine_hours: textOf(formData.engine_hours),
-    tax_amount: textOf(formData.tax_amount),
-    shop_supplies: textOf(formData.shop_supplies),
-    misc_fees: textOf(formData.misc_fees),
+    tax_amount: textOf(formData.tax_amount, moneyDigits),
+    shop_supplies: textOf(formData.shop_supplies, moneyDigits),
+    misc_fees: textOf(formData.misc_fees, moneyDigits),
   }))
 
   // A ref's chip starts on when there's something stored. `refsTouched` marks a
@@ -729,12 +735,13 @@ function ServiceVisitForm({
       text[key] = shown
       textBefore[key] = baseText[key]
     }
+    const putMoney = (key: 'tax_amount' | 'misc_fees', value: number): void => putNumber(key, value, textOf(value, moneyDigits))
     if (draft.date) put('date', draft.date)
     if (draft.vendor_id != null) put('vendor_id', draft.vendor_id)
     if (origin) putNumber('odometer_km', readTypedNumber(origin.display), origin.display)
     if (hours !== undefined) putNumber('engine_hours', hours)
-    if (tax !== undefined) putNumber('tax_amount', combine(base.tax_amount, tax))
-    if (fees !== undefined) putNumber('misc_fees', combine(base.misc_fees, fees))
+    if (tax !== undefined) putMoney('tax_amount', combine(base.tax_amount, tax))
+    if (fees !== undefined) putMoney('misc_fees', combine(base.misc_fees, fees))
     if (invoiceNumber && !base.invoice_number) put('invoice_number', invoiceNumber)
     if (draft.notes && !base.notes.includes(draft.notes)) {
       put('notes', [base.notes.trim(), draft.notes].filter(Boolean).join('\n'))

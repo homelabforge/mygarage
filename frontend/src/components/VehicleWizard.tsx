@@ -26,6 +26,7 @@ import { readNumber } from '../utils/decimalSafe'
 import vehicleService from '../services/vehicleService'
 import { makeVehicleEditSchema, vehicleTypeOptions, defaultUsageUnitForType, type VehicleEditFormData } from '../schemas/vehicle'
 import { useCurrencyPreference } from '../hooks/useCurrencyPreference'
+import { useCurrencyDigits } from '../hooks/useCurrencyDigits'
 import { useLanguageLocale } from '../hooks/useLanguageLocale'
 import { useResolvedCountry } from '../hooks/useResolvedCountry'
 import { countryOptions } from '../constants/countries'
@@ -80,6 +81,9 @@ interface VehicleWizardProps {
 export default function VehicleWizard({ onClose, onSuccess }: VehicleWizardProps) {
   const { t } = useTranslation('vehicles')
   const { formatCurrency } = useCurrencyPreference()
+  // The purchase price box comes back from RHF after a step away, so it pads
+  // like any other number code writes.
+  const moneyDigits = useCurrencyDigits()
   const navigate = useNavigate()
   const [currentStep, setCurrentStep] = useState(1)
   const [loading, setLoading] = useState(false)
@@ -746,7 +750,7 @@ export default function VehicleWizard({ onClose, onSuccess }: VehicleWizardProps
                 </label>
                 <NumberInput
                   id="wizard-purchase-price"
-                  {...registerDecimal(register, 'purchase_price')}
+                  {...registerDecimal(register, 'purchase_price', { minFractionDigits: moneyDigits })}
                   invalid={!!errors.purchase_price}
                   placeholder="15 000,00"
                 />

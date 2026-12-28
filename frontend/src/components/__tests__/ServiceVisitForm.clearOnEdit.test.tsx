@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { screen, waitFor, fireEvent } from '@testing-library/react'
 import { render } from '../../__tests__/test-utils'
 import ServiceVisitForm from '../ServiceVisitForm'
@@ -40,9 +40,11 @@ vi.mock('../../hooks/useReminders', () => ({
   useMaintenanceTypes: () => ({ data: [] }),
   invalidateMaintenanceQueries: () => {},
 }))
+// Mutable so the yen row can switch the currency.
+const currency = vi.hoisted(() => ({ code: 'USD' }))
 vi.mock('../../hooks/useCurrencyPreference', () => ({
   useCurrencyPreference: () => ({
-    currencyCode: 'USD',
+    currencyCode: currency.code,
     locale: 'en-US',
     formatCurrency: () => '$0.00',
   }),
@@ -391,5 +393,62 @@ describe('ServiceVisitForm: recall and warranty links on edit', () => {
       is_warranty: true,
       warranty_id: 9,
     })
+  })
+})
+
+describe("ServiceVisitForm: money the app writes shows the currency's decimals", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockedApiPut.mockResolvedValue({ data: {} })
+  })
+  afterEach(() => {
+    currency.code = 'USD'
+  })
+
+  const shown = (): string[] => [
+    ...['service.tax', 'service.shopSupplies', 'service.miscFees'].map(
+      (label) => (screen.getByLabelText(label) as HTMLInputElement).value
+    ),
+    input('line-item-1-cost').value,
+  ]
+
+  const saved = (body: Record<string, unknown>): unknown[] => [
+    body.tax_amount,
+    body.shop_supplies,
+    body.misc_fees,
+    (body.line_items as Record<string, unknown>[])[1].cost,
+  ]
+
+  it('an edit shows the stored tax, shop supplies, misc fees and line cost with their cents, and the untouched Update sends the stored numbers', async () => {
+    await renderEdit(inspectionVisit)
+    expect(screen.getByLabelText('service.tax')).toHaveValue('4.50')
+    // Guard: 3.25 already has its cents.
+    expect(screen.getByLabelText('service.shopSupplies')).toHaveValue('3.25')
+    expect(screen.getByLabelText('service.miscFees')).toHaveValue('2.00')
+    expect(input('line-item-1-cost')).toHaveValue('80.00')
+
+    const body = await submittedBody()
+    expect([body.tax_amount, body.shop_supplies, body.misc_fees]).toEqual([4.5, 3.25, 2])
+    expect((body.line_items as Record<string, unknown>[])[1]).toMatchObject({ id: 602, cost: 80 })
+  })
+
+  // Every box in both currencies, so a box that loses its digits or gets a fixed count fails a row.
+  // The JPY row is a guard: main shows it the same, but a box stuck at 2 places doesn't.
+  it.each([
+    ['USD', ['7.50', '3.10', '2.00', '80.00'], ['7.50', '3.10', '2.00', '80.00']],
+    ['JPY', ['450.00', '300.00', '200.00', '8000.00'], ['450', '300', '200', '8000']],
+  ])("%s: the visit's money boxes show the currency's decimals, and the untouched Update sends the stored numbers", async (code, stored, expected) => {
+    currency.code = code
+    const [tax_amount, shop_supplies, misc_fees, cost] = stored
+    await renderEdit({
+      ...inspectionVisit,
+      tax_amount,
+      shop_supplies,
+      misc_fees,
+      line_items: [inspectionVisit.line_items[0], { ...inspectionVisit.line_items[1], cost }],
+    } as unknown as ServiceVisit)
+    expect(shown()).toEqual(expected)
+
+    expect(saved(await submittedBody())).toEqual(stored.map(Number))
   })
 })

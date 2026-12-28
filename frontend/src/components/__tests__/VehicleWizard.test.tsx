@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '../../__tests__/test-utils'
 import VehicleWizard from '../VehicleWizard'
 import { FUEL_TYPE_VALUES } from '../../constants/fuel'
@@ -797,5 +797,79 @@ describe('VehicleWizard: make and model pickers', () => {
     fireEvent.blur(make)
     expect(make).toHaveValue('KZ-RV')
     expect(screen.queryByTestId('make-logo')).not.toBeInTheDocument()
+  })
+})
+
+describe('VehicleWizard: the purchase price comes back from RHF after a step away', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockedVinService.validate.mockResolvedValue({ valid: true, vin: TEST_VIN })
+    mockedVinService.exists.mockResolvedValue(false)
+    vi.mocked(vehicleService.create).mockResolvedValue({ vin: TEST_VIN } as never)
+  })
+  afterEach(() => localStorage.removeItem('currency_code'))
+
+  const price = (): HTMLInputElement => screen.getByLabelText('edit.purchasePrice') as HTMLInputElement
+  /** One change per key, the way a person types. */
+  const typeKeys = (input: HTMLElement, value: string): void => {
+    for (let end = 1; end <= value.length; end++) fireEvent.change(input, { target: { value: value.slice(0, end) } })
+  }
+  const nameIt = (): void => {
+    fireEvent.change(screen.getByLabelText(/^wizard\.nickname/), { target: { value: 'Tow rig' } })
+  }
+  /** Step 2 unmounts on the way to step 3, and RHF writes the held number into the new box on the way back. */
+  const stepAwayAndBack = async (): Promise<void> => {
+    fireEvent.click(screen.getByRole('button', { name: 'wizard.next' }))
+    await screen.findByLabelText('wizard.misc.uploadPhotos')
+    fireEvent.click(screen.getByRole('button', { name: 'wizard.misc.previous' }))
+    await screen.findByLabelText('wizard.fuelType')
+  }
+  /** From step 2 on to the review, then create. Hands back the purchase price the create got. */
+  const createdPrice = async (): Promise<unknown> => {
+    fireEvent.click(screen.getByRole('button', { name: 'wizard.next' }))
+    await screen.findByLabelText('wizard.misc.uploadPhotos')
+    fireEvent.click(screen.getByRole('button', { name: 'wizard.next' }))
+    fireEvent.click(await screen.findByRole('button', { name: /wizard\.misc\.createVehicle/ }))
+    await waitFor(() => expect(vehicleService.create).toHaveBeenCalledTimes(1))
+    return vi.mocked(vehicleService.create).mock.calls[0][0].purchase_price
+  }
+
+  it('★ typed 11.60 comes back as 11.60 after a step away, and saves as 11.6', async () => {
+    await goToStep2()
+    nameIt()
+    typeKeys(price(), '11.60')
+    expect(price()).toHaveValue('11.60')
+
+    await stepAwayAndBack()
+    expect(price()).toHaveValue('11.60')
+    // The box pads, the form keeps the number.
+    expect(await createdPrice()).toBe(11.6)
+  })
+
+  // What's typed stays as typed while the box is up. A step away hands the box
+  // back to RHF, so it comes back at the currency's cents like any code write.
+  it('★ typed 11.6 stays 11.6 on step 2, and a step away brings it back as 11.60', async () => {
+    await goToStep2()
+    nameIt()
+    typeKeys(price(), '11.6')
+    fireEvent.blur(price())
+    // Guard: typed text is never padded.
+    expect(price()).toHaveValue('11.6')
+
+    await stepAwayAndBack()
+    expect(price()).toHaveValue('11.60')
+    expect(await createdPrice()).toBe(11.6)
+  })
+
+  it('yen: typed 11600 comes back as 11600 after a step away, and saves as 11600', async () => {
+    // Guard: main shows 11600 too, but a box stuck at 2 places doesn't.
+    localStorage.setItem('currency_code', 'JPY')
+    await goToStep2()
+    nameIt()
+    typeKeys(price(), '11600')
+
+    await stepAwayAndBack()
+    expect(price()).toHaveValue('11600')
+    expect(await createdPrice()).toBe(11600)
   })
 })

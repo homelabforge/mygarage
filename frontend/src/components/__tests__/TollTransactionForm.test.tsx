@@ -15,14 +15,19 @@ vi.mock('../../hooks/queries/useTollRecords', () => ({
 // (hooks/useCurrencyPreference.ts:24). The shared renderer provides NO AuthProvider, so mock
 // useCurrencyPreference — the SAME deterministic mock T4/T6 use — to break the chain to useAuth; without
 // it the suite throws `useAuth must be used within an AuthProvider` before reaching any assertion.
-vi.mock('../../hooks/useCurrencyPreference', () => ({ useCurrencyPreference: () => ({ currencyCode: 'USD', locale: 'en-US', formatCurrency: vi.fn() }) }))
+// Mutable so the yen test can switch the currency.
+const currency = vi.hoisted(() => ({ code: 'USD' }))
+vi.mock('../../hooks/useCurrencyPreference', () => ({ useCurrencyPreference: () => ({ currencyCode: currency.code, locale: 'en-US', formatCurrency: vi.fn() }) }))
 
 import TollTransactionForm from '../TollTransactionForm'
 
 // A single active tag for the selected-tag path (status 'active' so the form's activeTollTags filter keeps it).
 const activeTag = { id: 7, toll_system: 'E-ZPass', tag_number: 'ABC123', status: 'active' } as unknown as TollTag
 
-beforeEach(() => vi.clearAllMocks())
+beforeEach(() => {
+  vi.clearAllMocks()
+  currency.code = 'USD'
+})
 
 // A rejection a failed test queued but never used mustn't reach the next one.
 afterEach(dropQueuedOnces(createMutateAsync, updateMutateAsync))
@@ -249,5 +254,32 @@ describe('TollTransactionForm: a rejected save', () => {
       if (got !== 'field') wrong.push(`${name}: ${got}`)
     }
     expect(wrong).toEqual([])
+  })
+})
+
+describe("TollTransactionForm: money the app writes shows the currency's decimals", () => {
+  const stored = (amount: string): TollTransaction => ({
+    id: 9, date: '2026-01-15', amount, location: 'Old Rd', toll_tag_id: null, notes: 'x',
+  }) as unknown as TollTransaction
+
+  const untouchedUpdate = async (): Promise<Record<string, unknown>> => {
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'toll.updateTransaction' }))
+    await waitFor(() => expect(updateMutateAsync).toHaveBeenCalledTimes(1))
+    return updateMutateAsync.mock.calls[0][0]
+  }
+
+  it('an edit shows the stored amount with its cents, and the untouched Update sends 3.2', async () => {
+    render(<TollTransactionForm vin="V1" tollTags={[]} transaction={stored('3.20')} onClose={vi.fn()} onSuccess={vi.fn()} />)
+    expect(screen.getByLabelText('common:amount *')).toHaveValue('3.20')
+    expect(await untouchedUpdate()).toMatchObject({ amount: 3.2 })
+  })
+
+  it('yen: a stored amount of 320 shows no cents, and the untouched Update sends 320', async () => {
+    // Guard: main shows 320 too, but a box stuck at 2 places doesn't.
+    currency.code = 'JPY'
+    render(<TollTransactionForm vin="V1" tollTags={[]} transaction={stored('320')} onClose={vi.fn()} onSuccess={vi.fn()} />)
+    expect(screen.getByLabelText('common:amount *')).toHaveValue('320')
+    expect(await untouchedUpdate()).toMatchObject({ amount: 320 })
   })
 })

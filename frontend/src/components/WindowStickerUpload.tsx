@@ -9,12 +9,13 @@ import {
   type DisplayUnit,
   type FieldUnits,
 } from '../utils/apiFormErrors'
-import { parseDecimalInput, toReadersNotation } from '../utils/decimalInput'
+import { parseDecimalInput, toPaddedInputText, toReadersNotation } from '../utils/decimalInput'
 import { moneyTextError } from '../schemas/shared'
 import { getActiveDecimalMark } from '@/constants/i18n'
 import { Checkbox, Drawer, Input, NumberInput } from './ui'
 import { useCurrencySymbol } from '../hooks/useCurrencySymbol'
 import { useCurrencyPreference } from '../hooks/useCurrencyPreference'
+import { useCurrencyDigits } from '../hooks/useCurrencyDigits'
 import { formatStickerValue } from '../utils/formatUtils'
 import { useUnitFormat } from '../hooks/useUnitFormat'
 import { usePublicSettings } from '../hooks/queries/usePublicSettings'
@@ -104,6 +105,7 @@ function WindowStickerUpload({
   const { t } = useTranslation('vehicles')
   const currencySymbol = useCurrencySymbol()
   const { currencyCode, locale } = useCurrencyPreference()
+  const moneyDigits = useCurrencyDigits()
   const u = useUnitFormat()
   // Both read as on until /settings/public says otherwise (the backend's
   // default); a failed read hides nothing, and the upload's 409 still stops it.
@@ -243,8 +245,15 @@ function WindowStickerUpload({
       ) as Record<EconomyField, UnitFieldOrigin>
       const seeded = {} as Record<ReviewField, string>
       for (const key of TEXT_KEYS) seeded[key] = data[key] ?? ''
-      // Numbers show the reader's way; the diff below compares them as amounts.
-      for (const key of MONEY_FIELDS) seeded[key] = toReadersNotation(String(data[key] ?? ''))
+      // Numbers show the reader's way, money at the currency's digits; the diff
+      // below compares them as amounts.
+      for (const key of MONEY_FIELDS) {
+        const amount = num(data[key])
+        seeded[key] =
+          amount !== null && Number.isFinite(amount)
+            ? toPaddedInputText(amount, moneyDigits)
+            : toReadersNotation(String(data[key] ?? ''))
+      }
       for (const key of ECONOMY_FIELDS) seeded[key] = toReadersNotation(origins[key].display)
       setSeed(data)
       setEconomyOrigins(origins)

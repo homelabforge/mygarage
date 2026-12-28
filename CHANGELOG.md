@@ -43,6 +43,7 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - CSV export schema version 10 and JSON export schema version 11 carry the tank ethanol % and a fill-up's fuels. Older files still import.
 
 ### Fixed
+- A document read by a vision model on your network only goes to an address checked as local when it's sent, and names like `ollama` or `nas.local` are looked up instead of trusted.
 - A wrong authentication code on a signed-in account-security action returns 400 instead of 401, so it no longer signs the browser out.
 - A non-ASCII six-digit code is refused as an invalid code instead of producing a server error.
 - Logging out of an already revoked session returns 401, so the browser clears its offline copy instead of stopping at a CSRF error.
@@ -98,6 +99,9 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - Editing a fill-up's notes or other details, without changing its date or readings, no longer adds a second odometer reading when another fill-up shares its day.
 - Exports list a day's fill-ups in the order they were logged, so restoring a backup keeps the fuel economy of same-day fill-ups.
 - Saving a fill-up in gallons no longer stores a price kept without a unit at about a quarter of its value, and the fill-up list shows such prices per gallon.
+- Money boxes show the currency's decimals when the app fills them in: an edited fill-up's total reads 11.60, not 11.6, and a gallon price 3.100.
+- Settings > System shows one Family Management button at a time.
+- A setting changed while signed in, like Number Format, now reaches your other open tabs without a reload.
 
 ## [3.12.1] - 2026-12-15
 

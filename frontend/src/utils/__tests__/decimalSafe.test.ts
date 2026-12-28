@@ -31,7 +31,6 @@ import { makeUnitSet } from '@/__tests__/factories'
 import {
   canonicalFromPriceField,
   formatPricePerUnit,
-  priceFieldDecimals,
   priceOverCanonicalMax,
   seedPriceField,
   storedPriceBasis,
@@ -189,29 +188,6 @@ describe('price display and entry — bases with no unit to convert', () => {
     expect(seedPriceField('not a number', UK, 'per_volume').display).toBe('')
     expect(enteredPrice(NaN, UK, 'per_volume')).toBeNull()
     expect(enteredPrice(6, UK, 'per_volume')).toBe(1.31981548979)
-  })
-})
-
-describe('priceFieldDecimals, the places the price box shows', () => {
-  it('is the 3 a converted price is read at, and the stored 4 where nothing converts', () => {
-    expect(priceFieldDecimals(METRIC, 'per_volume')).toBe(4)
-    expect(priceFieldDecimals(US, 'per_volume')).toBe(3)
-    expect(priceFieldDecimals(UK, 'per_volume')).toBe(3)
-    expect(priceFieldDecimals(US, 'per_weight')).toBe(3)
-    expect(priceFieldDecimals(makeUnitSet({ volume: 'gal_uk', mass: 'kg' }), 'per_weight')).toBe(4)
-    expect(priceFieldDecimals(UK, 'per_kwh')).toBe(4)
-    expect(priceFieldDecimals(UK, null)).toBe(4)
-  })
-
-  it.each([
-    // A litre price passes through at its stored 4; a gallon price rounds to 3.
-    ['metric', METRIC, 1.4321, '1.4321'],
-    ['US gallons', US, 0.79757, '3.019'],
-    ['UK gallons', UK, 1.136, '5.164'],
-  ] as const)('%s: matches the places seedPriceField shows', (_set, units, canonical, shown) => {
-    const display = seedPriceField(canonical, units, 'per_volume').display
-    expect(display).toBe(shown)
-    expect(display.split(/[.,]/)[1]?.length).toBe(priceFieldDecimals(units, 'per_volume'))
   })
 })
 

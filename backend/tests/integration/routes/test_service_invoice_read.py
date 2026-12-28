@@ -29,6 +29,7 @@ from app.services import document_images, llm_client
 from app.services import service_invoice_service as svc
 from app.services.document_images import PdfBusyError, PdfOutOfTimeError, PhotoTooLargeError
 from app.services.document_ocr import DocumentOCRService
+from app.services.llm_client import CheckedEndpoint
 from app.services.read_budget import remaining
 
 REPLY = {
@@ -61,6 +62,8 @@ REPLY = {
 
 
 _TOUCHED = ("llm_document_reading_enabled", "llm_base_url")
+#: What a faked consent check hands back: the endpoint the read must carry through.
+APPROVED = CheckedEndpoint("http://approved.invalid/v1", local_only=True)
 
 
 async def _settings(db: AsyncSession, values: dict[str, str | None]) -> None:
@@ -336,9 +339,9 @@ class TestReadInvoice:
         await _reading_on(db_session)
         asked: list[str | None] = []
 
-        async def _approved(_db: Any, *, approved_endpoint: str | None) -> str:
+        async def _approved(_db: Any, *, approved_endpoint: str | None) -> CheckedEndpoint:
             asked.append(approved_endpoint)
-            return "http://approved.invalid/v1"
+            return APPROVED
 
         async def _ocr(*_a: Any, **_k: Any) -> str:
             return ""
@@ -357,7 +360,7 @@ class TestReadInvoice:
         )
         assert response.status_code == 200, response.text
         assert response.json()["source"] == "llm"
-        assert seen["base_url"] == "http://approved.invalid/v1"
+        assert seen["endpoint"] == APPROVED
         assert asked == [None]
 
     async def test_an_external_endpoint_asks_first(
@@ -402,7 +405,7 @@ class TestReadInvoice:
             params={"approved_endpoint": endpoint},
         )
         assert response.status_code == 200, response.text
-        assert [call["base_url"] for call in chat] == [external]
+        assert [call["endpoint"] for call in chat] == [CheckedEndpoint(external, local_only=False)]
 
     async def test_an_external_endpoint_asks_before_any_ocr(
         self,
@@ -510,19 +513,19 @@ class TestReadInvoice:
         chat,
         monkeypatch: pytest.MonkeyPatch,
     ):
-        # Consent hands back the URL it checked; the text must go there, not
-        # to whatever the setting says by the time the model is called.
+        # The text carries what consent handed back, so the send can check it
+        # against the setting again.
         await _reading_on(db_session)
 
-        async def _approved(_db: Any, *, approved_endpoint: str | None) -> str:
-            return "http://approved.invalid/v1"
+        async def _approved(_db: Any, *, approved_endpoint: str | None) -> CheckedEndpoint:
+            return APPROVED
 
         monkeypatch.setattr(llm_client, "require_vision_consent", _approved)
         response = await _post(
             client, auth_headers, test_vehicle["vin"], "i.pdf", _text_pdf(), "application/pdf"
         )
         assert response.status_code == 200, response.text
-        assert chat[0]["base_url"] == "http://approved.invalid/v1"
+        assert chat[0]["endpoint"] == APPROVED
 
     async def test_the_read_runs_under_the_read_budget(
         self, client: AsyncClient, auth_headers, test_vehicle, db_session: AsyncSession, chat

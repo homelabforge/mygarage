@@ -23,6 +23,7 @@ vi.mock('../../hooks/useUnitPreference', async () => {
   }
 })
 vi.mock('../../hooks/useCurrencySymbol', () => ({ useCurrencySymbol: () => '$' }))
+vi.mock('../../hooks/useCurrencyDigits', () => ({ useCurrencyDigits: () => 2 }))
 
 import PropaneRecordForm from '../PropaneRecordForm'
 
