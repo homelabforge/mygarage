@@ -35,7 +35,7 @@ from app.models.service_line_item import ServiceLineItem
 from app.models.service_visit import ServiceVisit
 from app.models.tax import TaxRecord
 from app.models.vehicle import Vehicle
-from app.services import read_budget
+from app.services import llm_client, read_budget
 from app.services.brake_service import BrakeService
 from app.services.document_reader_service import AI_READING_NOT_CONFIGURED, DocumentReadResult
 from tests._logged import CaplogOnly, problems
@@ -720,7 +720,11 @@ class TestReadDeadline:
             ),
             patch(
                 "app.services.document_reader_service.llm_client.require_vision_consent",
-                new=AsyncMock(return_value="http://127.0.0.1:11434/v1"),
+                new=AsyncMock(
+                    return_value=llm_client.CheckedEndpoint(
+                        "http://127.0.0.1:11434/v1", local_only=True
+                    )
+                ),
             ),
             patch("httpx.AsyncClient", return_value=model),
         ):

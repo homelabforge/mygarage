@@ -17,6 +17,16 @@ import pytest
 from app.services import llm_client
 
 
+def _sockaddr(address: str) -> tuple[Any, ...]:
+    """What ``getaddrinfo`` hands back for ``address``: IPv4 as ``(host, port)``,
+    IPv6 as ``(host, port, flowinfo, scope_id)`` with the scope out of the host
+    (``fe80::1%2`` comes back as ``("fe80::1", 0, 0, 2)``)."""
+    if ":" not in address:
+        return (address, 0)
+    host, _, scope = address.partition("%")
+    return (host, 0, 0, int(scope or 0))
+
+
 def _infos(*addresses: str) -> list[tuple[Any, ...]]:
     return [
         (
@@ -24,7 +34,7 @@ def _infos(*addresses: str) -> list[tuple[Any, ...]]:
             socket.SOCK_STREAM,
             6,
             "",
-            (address, 0),
+            _sockaddr(address),
         )
         for address in addresses
     ]
@@ -62,16 +72,40 @@ class TestIsLocalEndpoint:
         "base_url",
         [
             "http://127.0.0.1:11434/v1",
-            "http://[::1]:11434/v1",
-            "http://192.168.1.20:11434/v1",
+            "http://127.5.6.7:11434/v1",
             "http://10.0.0.5/v1",
             "http://172.17.0.1:11434/v1",
+            "http://172.31.255.254:11434/v1",
+            "http://192.168.1.20:11434/v1",
             "http://169.254.10.10/v1",
             "http://100.101.102.103:11434/v1",  # Tailscale (100.64.0.0/10)
+            "http://0.0.0.0:11434/v1",
+            "http://[::1]:11434/v1",
+            "http://[fe80::1]:11434/v1",
+            "http://[fc00::1]:11434/v1",
             "http://[fd7a:115c:a1e0::1]:11434/v1",  # Tailscale IPv6 ULA
+            "http://[::]:11434/v1",
+            "http://[::ffff:192.168.1.20]:11434/v1",
+        ],
+        ids=[
+            "loopback-v4",
+            "loopback-v4-range",
+            "rfc1918-10",
+            "rfc1918-172",
+            "rfc1918-172-top",
+            "rfc1918-192",
+            "link-local-v4",
+            "cgnat",
+            "unspecified-v4",
+            "loopback-v6",
+            "link-local-v6",
+            "ula-fc",
+            "ula-fd",
+            "unspecified-v6",
+            "v4-mapped-private",
         ],
     )
-    async def test_private_address_literals_are_local(self, resolver, base_url: str):
+    async def test_household_address_literals_are_local(self, resolver, base_url: str):
         calls = resolver({})
         assert await llm_client.is_local_endpoint(base_url) is True
         assert calls == []  # a literal is never looked up
@@ -84,12 +118,61 @@ class TestIsLocalEndpoint:
         assert await llm_client.is_local_endpoint(base_url) is False
 
     @pytest.mark.parametrize(
-        "base_url", ["http://ollama:11434/v1", "http://localhost:11434/v1", "http://nas.local/v1"]
+        "base_url",
+        [
+            "http://[64:ff9b:1::1]:11434/v1",
+            "http://[64:ff9b::808:808]:11434/v1",
+            "http://[2002:808:808::1]:11434/v1",
+            "http://[2002:c0a8:114::1]:11434/v1",
+            "http://[2001:0:808:808::1]:11434/v1",
+            "http://[2001:0:4136:e378:8000:63bf:3fff:fdd2]:11434/v1",
+            "http://192.0.0.1:11434/v1",
+            "http://198.18.0.1:11434/v1",
+            "http://[2001:db8::1]:11434/v1",
+            "http://0.0.0.1:11434/v1",
+            "http://[::ffff:8.8.8.8]:11434/v1",
+        ],
+        ids=[
+            "nat64-local-use",
+            "nat64-well-known",
+            "6to4-public-v4",
+            "6to4-private-v4",
+            "teredo",
+            "teredo-other",
+            "ietf-protocol",
+            "benchmarking",
+            "documentation-v6",
+            "this-network-not-unspecified",
+            "v4-mapped-public",
+        ],
     )
-    async def test_single_label_and_dot_local_names_are_local(self, resolver, base_url: str):
+    async def test_ranges_outside_the_household_are_external(self, resolver, base_url: str):
+        # Python calls most of these private, but they're tunnels, translators
+        # or reserved space, not the house. Only the allowlist keeps them out.
         calls = resolver({})
-        assert await llm_client.is_local_endpoint(base_url) is True
+        assert await llm_client.is_local_endpoint(base_url) is False
         assert calls == []
+
+    async def test_a_single_label_name_is_looked_up_and_local_when_private(self, resolver):
+        calls = resolver({"ollama": ["172.18.0.5"]})
+        assert await llm_client.is_local_endpoint("http://ollama:11434/v1") is True
+        assert calls == ["ollama"]
+
+    async def test_a_single_label_name_resolving_public_is_external(self, resolver):
+        # The search domain can turn ``ollama`` into ``ollama.example.com``.
+        calls = resolver({"ollama": ["93.184.216.34"]})
+        assert await llm_client.is_local_endpoint("http://ollama:11434/v1") is False
+        assert calls == ["ollama"]
+
+    async def test_an_unresolvable_dot_local_name_is_external(self, resolver):
+        calls = resolver({})
+        assert await llm_client.is_local_endpoint("http://nas.local/v1") is False
+        assert calls == ["nas.local"]
+
+    async def test_localhost_is_looked_up_and_local(self, resolver):
+        calls = resolver({"localhost": ["127.0.0.1", "::1"]})
+        assert await llm_client.is_local_endpoint("http://localhost:11434/v1") is True
+        assert calls == ["localhost"]
 
     async def test_names_resolving_to_private_addresses_are_local(self, resolver):
         resolver(

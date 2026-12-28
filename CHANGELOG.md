@@ -42,6 +42,7 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - CSV export schema version 10 and JSON export schema version 11 carry the tank ethanol % and a fill-up's fuels. Older files still import.
 
 ### Fixed
+- A document read by a vision model on your network only goes to an address checked as local when it's sent, and names like `ollama` or `nas.local` are looked up instead of trusted.
 - A wrong authentication code on a signed-in account-security action returns 400 instead of 401, so it no longer signs the browser out.
 - A non-ASCII six-digit code is refused as an invalid code instead of producing a server error.
 - Logging out of an already revoked session returns 401, so the browser clears its offline copy instead of stopping at a CSRF error.

@@ -113,15 +113,15 @@ async def read_document(
     content_type: str | None,
     approved_endpoint: str | None = None,
     offline_read_done: bool = False,
-    checked_base_url: str | None = None,
+    checked_endpoint: llm_client.CheckedEndpoint | None = None,
 ) -> DocumentReadResult:
     """See the module docstring. Raises 409 when neither path can read the
     file, or when the vision model is outside the network and
     ``approved_endpoint`` is not the one it's at. ``offline_read_done`` says the
     caller already read the text layer and OCR'd the scan, so it isn't asked
-    again. ``checked_base_url`` is the URL the caller's own
-    ``require_vision_consent`` returned: the images go there and consent isn't
-    asked again."""
+    again. ``checked_endpoint`` is what the caller's own
+    ``require_vision_consent`` returned: consent isn't asked again, and the
+    images go with it, so a local one is sent pinned."""
     prompt = prompt_for(kind)
 
     if (
@@ -137,7 +137,7 @@ async def read_document(
     if not await reading_enabled(db):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=AI_READING_NOT_CONFIGURED)
 
-    base_url = checked_base_url or await llm_client.require_vision_consent(
+    endpoint = checked_endpoint or await llm_client.require_vision_consent(
         db, approved_endpoint=approved_endpoint
     )
 
@@ -160,7 +160,7 @@ async def read_document(
         system=prompt.system,
         user_text=prompt.user_text,
         images=images,
-        base_url=base_url,
+        endpoint=endpoint,
         max_tokens=prompt.max_tokens,
     )
     raw = llm_client.extract_json_object(str(content))

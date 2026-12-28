@@ -10,6 +10,7 @@ from __future__ import annotations
 import io
 from collections.abc import AsyncIterator
 from typing import Any
+from unittest.mock import AsyncMock, patch
 
 import pymupdf
 import pytest
@@ -337,6 +338,10 @@ class TestExternalVisionConsent:
         )
         assert result.source == "llm"
         assert len(calls) == 1
+        # A yes, so it goes by name as it always did.
+        assert calls[0]["endpoint"] == llm_client.CheckedEndpoint(
+            "https://openrouter.ai/api/v1", local_only=False
+        )
 
     async def test_a_yes_to_another_endpoint_asks_again(self, external_endpoint, vision_answer):
         # C-H1: the person said yes to one endpoint; the setting changed before
@@ -399,12 +404,15 @@ class TestExternalVisionConsent:
         )
         assert result.source == "llm"
         assert len(calls) == 1
+        # Passed by being local, so the send is pinned to a checked address.
+        assert calls[0]["endpoint"].local_only is True
 
-    async def test_the_request_goes_where_consent_looked(
-        self, external_endpoint, vision_answer, monkeypatch: pytest.MonkeyPatch
+    async def test_a_url_changed_after_consent_is_asked_about_not_sent(
+        self, external_endpoint, monkeypatch: pytest.MonkeyPatch
     ):
-        """FB-2: consent checks one base URL; the request must go to that same
-        URL, not one re-read after an admin changed it in between."""
+        """D2b, superseding FB-2: consent passed the local URL, then an admin
+        switched the setting to OpenRouter before the send. The send checks the
+        new URL as if new: the 409 for it, and the document goes nowhere."""
         local = "http://127.0.0.1:11434/v1"
         await _set_flag(external_endpoint, "true")
         row = (
@@ -415,24 +423,37 @@ class TestExternalVisionConsent:
         row.value = local
         await external_endpoint.commit()
         checked = llm_client.is_local_endpoint
+        flipped: list[str] = []
 
         async def _check_then_change(base_url: str) -> bool:
             answer = await checked(base_url)
-            row.value = "https://openrouter.ai/api/v1"
-            await external_endpoint.commit()
+            if not flipped:
+                flipped.append(base_url)
+                row.value = "https://openrouter.ai/api/v1"
+                await external_endpoint.commit()
             return answer
 
         monkeypatch.setattr(llm_client, "is_local_endpoint", _check_then_change)
-        calls = vision_answer('{"A": "AB-123-CD"}')
-        await reader.read_document(
-            external_endpoint,
-            kind="registration_certificate",
-            file_bytes=_jpeg(),
-            filename="cg.jpg",
-            content_type="image/jpeg",
-        )
-        assert len(calls) == 1
-        assert calls[0].get("base_url") == local
+        model = AsyncMock()
+        model.post = AsyncMock()
+        model.__aenter__ = AsyncMock(return_value=model)
+        model.__aexit__ = AsyncMock(return_value=None)
+        with patch("httpx.AsyncClient", return_value=model), pytest.raises(HTTPException) as exc:
+            await reader.read_document(
+                external_endpoint,
+                kind="registration_certificate",
+                file_bytes=_jpeg(),
+                filename="cg.jpg",
+                content_type="image/jpeg",
+            )
+        assert flipped == [local]
+        assert exc.value.status_code == 409
+        assert exc.value.detail == {
+            "code": "vision_consent_required",
+            "host": "openrouter.ai",
+            "endpoint": llm_client.endpoint_id("https://openrouter.ai/api/v1"),
+        }
+        model.post.assert_not_awaited()
 
 
 async def _always_local(_base_url: str) -> bool:

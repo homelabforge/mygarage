@@ -85,6 +85,11 @@ PNG = b"\x89PNG\r\n\x1a\nfake"
 JPG = b"\xff\xd8\xff\xe0fake"
 
 
+def _public_resolver(*_args: Any, **_kwargs: Any) -> list[tuple[Any, ...]]:
+    """``_resolve`` for a public endpoint: OpenRouter's address."""
+    return [(2, 1, 6, "", ("104.18.2.115", 0))]
+
+
 @pytest.mark.asyncio
 class TestVisionCompletion:
     async def test_user_message_carries_text_then_one_part_per_image(self, llm_settings):
@@ -96,6 +101,7 @@ class TestVisionCompletion:
                 system="SYS",
                 user_text="Read it",
                 images=[(PNG, "image/png"), (JPG, "image/jpeg")],
+                endpoint=None,
             )
         assert answer == '{"A": "AB-123-CD"}'
         payload = post.call_args.kwargs["json"]
@@ -118,7 +124,7 @@ class TestVisionCompletion:
         patcher, post = _mock_client()
         with patcher:
             await llm_client.vision_completion(
-                llm_settings, system="s", user_text="u", images=[(PNG, "image/png")]
+                llm_settings, system="s", user_text="u", images=[(PNG, "image/png")], endpoint=None
             )
         assert post.call_args.kwargs["json"]["model"] == "qwen2.5vl"
         assert await llm_client.vision_model(llm_settings) == "qwen2.5vl"
@@ -129,7 +135,9 @@ class TestVisionCompletion:
 
     async def test_no_images_is_a_programming_error(self, llm_settings):
         with pytest.raises(ValueError):
-            await llm_client.vision_completion(llm_settings, system="s", user_text="u", images=[])
+            await llm_client.vision_completion(
+                llm_settings, system="s", user_text="u", images=[], endpoint=None
+            )
 
     async def test_openrouter_gets_its_identification_headers(self, llm_settings):
         await _set(
@@ -139,7 +147,7 @@ class TestVisionCompletion:
         patcher, post = _mock_client()
         with patcher:
             await llm_client.vision_completion(
-                llm_settings, system="s", user_text="u", images=[(PNG, "image/png")]
+                llm_settings, system="s", user_text="u", images=[(PNG, "image/png")], endpoint=None
             )
         assert post.call_args.args[0] == "https://openrouter.ai/api/v1/chat/completions"
         headers = post.call_args.kwargs["headers"]
@@ -147,25 +155,53 @@ class TestVisionCompletion:
         assert headers["HTTP-Referer"] == llm_client.OPENROUTER_HEADERS["HTTP-Referer"]
         assert headers["X-Title"] == "MyGarage"
 
-    async def test_an_approved_base_url_is_where_the_request_goes(self, llm_settings):
-        """FB-2: the URL consent was checked against, not the setting re-read."""
+    async def test_a_url_changed_since_consent_is_asked_about_not_sent_to(
+        self, llm_settings, monkeypatch: pytest.MonkeyPatch
+    ):
+        """D2b, superseding FB-2: consent approved the local URL, the setting
+        now says OpenRouter. The send checks the new URL as if new, so it's
+        the 409 for it, and neither URL gets the document."""
         await _set(llm_settings, {"llm_base_url": "https://openrouter.ai/api/v1"})
+        monkeypatch.setattr(llm_client, "_resolve", _public_resolver)
+        llm_client.clear_locality_cache()
         patcher, post = _mock_client()
-        with patcher:
+        with patcher, pytest.raises(HTTPException) as exc:
             await llm_client.vision_completion(
                 llm_settings,
                 system="s",
                 user_text="u",
                 images=[(PNG, "image/png")],
-                base_url="http://127.0.0.1:11434/v1/",
+                endpoint=llm_client.CheckedEndpoint("http://127.0.0.1:11434/v1", local_only=True),
             )
-        assert post.call_args.args[0] == "http://127.0.0.1:11434/v1/chat/completions"
-        assert "HTTP-Referer" not in post.call_args.kwargs["headers"]
+        assert exc.value.status_code == 409
+        assert exc.value.detail == {
+            "code": llm_client.VISION_CONSENT_REQUIRED,
+            "host": "openrouter.ai",
+            "endpoint": llm_client.endpoint_id("https://openrouter.ai/api/v1"),
+        }
+        assert post.await_count == 0
 
-    async def test_a_text_completion_goes_to_the_approved_base_url(self, llm_settings):
-        """A document's text, like its images: the URL consent approved, with
-        the prompt's answer limit."""
+    async def test_a_text_completion_under_a_stale_approval_is_asked_about_too(
+        self, llm_settings, monkeypatch: pytest.MonkeyPatch
+    ):
+        """A document's text, like its images (D2b)."""
         await _set(llm_settings, {"llm_base_url": "https://openrouter.ai/api/v1"})
+        monkeypatch.setattr(llm_client, "_resolve", _public_resolver)
+        llm_client.clear_locality_cache()
+        patcher, post = _mock_client()
+        with patcher, pytest.raises(HTTPException) as exc:
+            await llm_client.chat_completion(
+                llm_settings,
+                system="s",
+                user="u",
+                max_tokens=6000,
+                endpoint=llm_client.CheckedEndpoint("http://127.0.0.1:11434/v1", local_only=True),
+            )
+        assert exc.value.status_code == 409
+        assert post.await_count == 0
+
+    async def test_a_text_completion_carries_its_prompts_answer_limit(self, llm_settings):
+        await _set(llm_settings, {"llm_base_url": "http://127.0.0.1:11434/v1"})
         patcher, post = _mock_client()
         with patcher:
             await llm_client.chat_completion(
@@ -173,10 +209,9 @@ class TestVisionCompletion:
                 system="s",
                 user="u",
                 max_tokens=6000,
-                base_url="http://127.0.0.1:11434/v1/",
+                endpoint=llm_client.CheckedEndpoint("http://127.0.0.1:11434/v1", local_only=True),
             )
         assert post.call_args.args[0] == "http://127.0.0.1:11434/v1/chat/completions"
-        assert "HTTP-Referer" not in post.call_args.kwargs["headers"]
         assert post.call_args.kwargs["json"]["max_tokens"] == 6000
 
     async def test_other_endpoints_get_no_openrouter_headers(self, llm_settings):
@@ -197,7 +232,11 @@ class TestVisionCompletion:
         with patch("httpx.AsyncClient", return_value=instance):
             with pytest.raises(HTTPException) as exc:
                 await llm_client.vision_completion(
-                    llm_settings, system="s", user_text="u", images=[(PNG, "image/png")]
+                    llm_settings,
+                    system="s",
+                    user_text="u",
+                    images=[(PNG, "image/png")],
+                    endpoint=None,
                 )
         assert exc.value.status_code == 502
 
@@ -348,9 +387,11 @@ def _timeout_of(client_cls: Any) -> httpx.Timeout:
 def _slow_endpoint(seconds: float) -> Any:
     """An ``_endpoint`` stand-in that takes ``seconds`` to read the settings."""
 
-    async def endpoint(_db: Any, base_url: str | None = None) -> tuple[str, dict[str, str]]:
+    async def endpoint(
+        _db: Any, _endpoint: llm_client.CheckedEndpoint | None
+    ) -> tuple[str, dict[str, str], bool]:
         await asyncio.sleep(seconds)
-        return "http://127.0.0.1:11434/v1", {}
+        return "http://127.0.0.1:11434/v1", {}, False
 
     return endpoint
 
@@ -454,7 +495,11 @@ class TestReadBudget:
                 async with read_budget.read_budget():
                     with pytest.raises(ReadTimedOutError):
                         await llm_client.vision_completion(
-                            llm_settings, system="s", user_text="u", images=[(PNG, "image/png")]
+                            llm_settings,
+                            system="s",
+                            user_text="u",
+                            images=[(PNG, "image/png")],
+                            endpoint=None,
                         )
         ours = [r for r in caplog.records if r.name == "app.services.llm_client"]
         assert [r.levelno for r in ours] == [logging.WARNING]
