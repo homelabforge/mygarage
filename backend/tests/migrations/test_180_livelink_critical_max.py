@@ -34,15 +34,18 @@ def _load():
     return load_migration(_NAME)
 
 
-def _make_179_table(engine: Engine) -> None:
-    """livelink_parameters as 179 leaves it (the columns that matter), a row per state."""
+def _make_179_table(engine: Engine, state_type: str = "VARCHAR(10)") -> None:
+    """livelink_parameters as 179 leaves it (the columns that matter), a row per state.
+
+    `state_type` is alert_state's type: 117's VARCHAR(10) unless a test says otherwise.
+    """
     ts = "TIMESTAMP" if engine.dialect.name == "postgresql" else "DATETIME"
     with engine.begin() as conn:
         conn.execute(
             text(
                 f"CREATE TABLE {_TABLE} (id INTEGER PRIMARY KEY, "
                 "param_key VARCHAR(100) NOT NULL UNIQUE, warning_min FLOAT, warning_max FLOAT, "
-                f"critical_min FLOAT, alert_state VARCHAR(10), alert_retry_at {ts})"
+                f"critical_min FLOAT, alert_state {state_type}, alert_retry_at {ts})"
             )
         )
         for row_id, key, state in _ROWS:
@@ -131,6 +134,33 @@ def test_180_rerun_is_a_no_op(engine_for_migration: tuple[str, Engine, str]) -> 
     if dialect == "pg":
         assert _state_width(engine) == 20
     assert _states(engine)[3] == "critical_high"
+
+
+@pytest.mark.parametrize("state_type", ["TEXT", "VARCHAR"])
+def test_180_leaves_an_unbounded_alert_state_unbounded(
+    engine_for_migration: tuple[str, Engine, str], state_type: str
+) -> None:
+    """A PG column with no width at all (TEXT, or a bare VARCHAR) is already
+    wide enough, so 180 leaves it alone rather than narrowing it to 20. It has
+    no width to compare, so a guard that forgot that would compare None with
+    20 and fail the FATAL migration."""
+    dialect, engine, _url = engine_for_migration
+    if dialect != "pg":
+        pytest.skip("SQLite doesn't enforce a VARCHAR width, so 180 never widens there")
+    _make_179_table(engine, state_type)
+    assert _state_width(engine) is None, "fixture must start unbounded"
+
+    _load().upgrade(engine)
+
+    assert _state_width(engine) is None
+    assert str(_columns(engine)["alert_state"]["type"]).upper() == state_type
+    # Longer than the 20 a narrowing would have left.
+    long_state = "x" * (_load()._STATE_WIDTH + 5)
+    with engine.begin() as conn:
+        conn.execute(
+            text(f"UPDATE {_TABLE} SET alert_state = :state WHERE id = 3"), {"state": long_state}
+        )
+    assert _states(engine)[3] == long_state
 
 
 def test_180_on_a_fresh_create_all_schema_is_a_no_op(
