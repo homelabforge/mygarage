@@ -87,10 +87,12 @@ class LiveLinkDevice(Base):
     #: integrations card names a preset-backed tab from this rather than by
     #: matching the user-editable label against a preset title.
     preset_key: Mapped[str | None] = mapped_column(String(50))
-    #: What a preset sensor's tank holds (`presets/contents.py` TankContents),
-    #: which picks its level's alert lines. NULL on any other device, and on a
-    #: sensor from before it existed, which reads as its preset's default.
-    #: Validated by the API, not a DB CHECK, so responses read it leniently.
+    #: What a preset sensor's tank holds (`TankContents` in
+    #: `app/constants/livelink_vocab.py`), which picks its level's alert lines
+    #: (each value's kind and lines are in `presets/contents.py`). NULL on any
+    #: other device, and on a sensor from before it existed, which reads as its
+    #: preset's default. Validated by the API, not a DB CHECK, so responses
+    #: read it leniently.
     tank_contents: Mapped[str | None] = mapped_column(String(20))
 
     kind: Mapped[str] = mapped_column(
