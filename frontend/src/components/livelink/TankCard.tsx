@@ -2,11 +2,10 @@ import { useId } from 'react'
 import type { ReactElement } from 'react'
 import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
-import { formatDistanceToNow } from 'date-fns'
 
 import { Mono } from '@/components/ui'
 import type { LiveSensor, TankContents, TelemetryLatestValue } from '@/types/livelink'
-import { getDateFnsLocale } from '@/utils/dateUtils'
+import { timeAgo } from '@/utils/dateUtils'
 import { parseAPITimestampMs } from '@/utils/parseAPITimestamp'
 import {
   formatSensorReading,
@@ -45,9 +44,6 @@ const TANK_SHAPE: Record<TankContents, TankShape> = {
   black_water: 'holding',
 }
 
-/** "about 1 hour ago", in the selected language. */
-const ago = (ms: number): string => formatDistanceToNow(ms, { addSuffix: true, locale: getDateFnsLocale() })
-
 /**
  * The word on the tank once a line is crossed, and what a screen reader hears.
  * Literal keys, one call each, so the i18n gate can see every one.
@@ -62,7 +58,7 @@ function describeLevel(
   const level = Math.round(fill.value)
   if (old) {
     // Its band was worked out on this same old level, so it says nothing new.
-    const age = fillAt !== undefined ? ago(fillAt) : ''
+    const age = fillAt !== undefined ? timeAgo(fillAt) : ''
     return { status: t('livelink.tankOld'), label: t('livelink.tankLevelOld', { level, age }) }
   }
   switch (fill.alert_band) {
@@ -168,7 +164,7 @@ export default function TankCard({ sensor, values, unitFormat }: Props): ReactEl
 
       {newest !== null ? (
         <p className="mt-3 text-xs text-text-mute">
-          {t('livelink.lastReading', { age: ago(newest) })}
+          {t('livelink.lastReading', { age: timeAgo(newest) })}
         </p>
       ) : null}
     </section>

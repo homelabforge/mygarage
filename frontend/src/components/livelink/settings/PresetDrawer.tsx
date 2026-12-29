@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Plus, Radio, RefreshCw } from 'lucide-react'
 
 import { Button, Drawer } from '@/components/ui'
+import { useLatestRequest } from '@/hooks/useLatestRequest'
 import { livelinkService } from '@/services/livelinkService'
 import { vehicleService } from '@/services/vehicleService'
 import type { IntegrationTab, LiveLinkDevice } from '@/types/livelink'
@@ -37,13 +38,12 @@ export default function PresetDrawer({ open, tab, onClose, onChanged }: Props): 
   const [vehicles, setVehicles] = useState<Vehicle[]>([])
   const [loadFailed, setLoadFailed] = useState(false)
   const [adding, setAdding] = useState(false)
-  // Every sensor reload takes a number and only the newest one lands, so a slow
-  // older answer can't put back devices a newer one already replaced.
-  const sensorsRequestRef = useRef(0)
+  // Only the newest sensor reload lands, so a slow older answer can't put back
+  // devices a newer one already replaced.
+  const latestSensors = useLatestRequest()
 
   const loadSensors = useCallback(async (): Promise<void> => {
-    const requestId = ++sensorsRequestRef.current
-    const isLatest = (): boolean => requestId === sensorsRequestRef.current
+    const isLatest = latestSensors.begin()
     const list = await livelinkService.getDevices().catch((error: unknown) => {
       // A stale failure says nothing about the newer reload's sensors.
       if (isLatest()) throw error
@@ -57,7 +57,7 @@ export default function PresetDrawer({ open, tab, onClose, onChanged }: Props): 
         .filter((d) => d.preset_key === presetName)
         .sort((a, b) => a.device_id.localeCompare(b.device_id, undefined, { numeric: true })),
     )
-  }, [presetName])
+  }, [presetName, latestSensors])
 
   const load = useCallback(async (): Promise<void> => {
     if (!presetName) return

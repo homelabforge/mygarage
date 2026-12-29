@@ -1,8 +1,7 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Key, Plus, Trash2, AlertCircle } from 'lucide-react'
-import { formatDistanceToNow } from 'date-fns'
-import { getDateFnsLocale } from '@/utils/dateUtils'
+import { timeAgo } from '@/utils/dateUtils'
 import {
   isAuthDisabledError,
   useRevokeWidgetKey,
@@ -36,7 +35,7 @@ export default function WidgetKeysPanel(): React.ReactElement {
 
   function formatRelative(value: string | null | undefined): string {
     const d = parseAPITimestamp(value)
-    return d ? formatDistanceToNow(d, { addSuffix: true, locale: getDateFnsLocale() }) : t('widgetKeys.panel.never')
+    return d ? timeAgo(d) : t('widgetKeys.panel.never')
   }
 
   function scopeLabel(key: WidgetKeySummary): string {

@@ -1,14 +1,13 @@
 import { useState } from 'react'
 import type { ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
-import { formatDistanceToNow } from 'date-fns'
 
 import { Mono, Toggle } from '@/components/ui'
 import { useTimeFormat } from '@/hooks/useTimeFormat'
 import { useUnitFormat } from '@/hooks/useUnitFormat'
 import { livelinkService } from '@/services/livelinkService'
 import type { DeviceReading } from '@/types/livelink'
-import { getDateFnsLocale } from '@/utils/dateUtils'
+import { timeAgo } from '@/utils/dateUtils'
 import { getActionErrorMessage } from '@/utils/httpErrorHandler'
 import { formatDateTime, parseAPITimestamp } from '@/utils/parseAPITimestamp'
 import { formatSensorReading, sensorReadingName } from '@/utils/sensorReadings'
@@ -120,7 +119,7 @@ export default function DeviceReadingsList({ readings, onChanged, compact, senso
               <p className="truncate text-sm text-text">{name}</p>
               {at ? (
                 <p className="text-xs text-text-mute">
-                  {formatDistanceToNow(at, { addSuffix: true, locale: getDateFnsLocale() })}
+                  {timeAgo(at)}
                 </p>
               ) : null}
             </div>
@@ -190,7 +189,7 @@ function CompactRows({
       {newest !== null ? (
         <p className="text-xs text-text-mute">
           {t('integrations.lastReading', {
-            age: formatDistanceToNow(newest, { addSuffix: true, locale: getDateFnsLocale() }),
+            age: timeAgo(newest),
           })}
         </p>
       ) : null}

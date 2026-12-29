@@ -4,6 +4,7 @@ import { todayInHousehold } from '@/constants/i18n'
  */
 
 import { enGB, enUS, de, fr, it, ms, pl, ru, uk, ptBR } from 'date-fns/locale'
+import { formatDistanceToNow } from 'date-fns'
 import type { Locale } from 'date-fns'
 import { getActiveDateLocale } from '@/constants/i18n'
 
@@ -29,6 +30,11 @@ const DATE_FNS_LOCALES: Record<string, Locale> = {
 
 export function getDateFnsLocale(): Locale {
   return DATE_FNS_LOCALES[getActiveDateLocale()] ?? enUS
+}
+
+/** "5 minutes ago", in the selected language. Takes a Date or epoch ms. */
+export function timeAgo(date: Date | number): string {
+  return formatDistanceToNow(date, { addSuffix: true, locale: getDateFnsLocale() })
 }
 
 /**

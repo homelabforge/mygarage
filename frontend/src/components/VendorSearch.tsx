@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Search, Building2, Plus, X } from 'lucide-react'
 import { toast } from 'sonner'
 import type { Vendor, VendorCreate } from '../types/vendor'
+import { useLatestRequest } from '../hooks/useLatestRequest'
 import api from '../services/api'
 import { getActionErrorMessage } from '../utils/httpErrorHandler'
 import { useCombobox } from './ui'
@@ -50,9 +51,9 @@ export default function VendorSearch({
   const focusInputRef = useRef(false)
   // The Create button disables itself while it posts; Enter in the name box checks this.
   const creatingRef = useRef(false)
-  // Every search takes a number and a stale one is dropped, so a slow answer for
-  // old text can't land over the newer one.
-  const requestIdRef = useRef(0)
+  // Only the newest search lands, so a slow answer for old text can't land over
+  // the newer one.
+  const latestSearch = useLatestRequest()
 
   // Load the vendor named by `value`: on first render, and when the parent
   // sets a different one (a read invoice picks the workshop).
@@ -78,22 +79,22 @@ export default function VendorSearch({
     }
 
     const timer = setTimeout(async () => {
-      const requestId = ++requestIdRef.current
+      const isLatest = latestSearch.begin()
       setLoading(true)
       try {
         const response = await api.get(`/vendors?search=${encodeURIComponent(query)}&limit=10`)
-        if (requestId !== requestIdRef.current) return
+        if (!isLatest()) return
         setVendors(response.data.vendors)
         setSearchFailed(false)
         setAnsweredFor(query)
       } catch {
         // An error row, never "No vendors found": the search didn't say there were none.
-        if (requestId !== requestIdRef.current) return
+        if (!isLatest()) return
         setVendors([])
         setSearchFailed(true)
         setAnsweredFor(query)
       } finally {
-        if (requestId === requestIdRef.current) setLoading(false)
+        if (isLatest()) setLoading(false)
       }
     }, 300)
 
@@ -101,10 +102,10 @@ export default function VendorSearch({
     // because a dropped search skips its own finally.
     return () => {
       clearTimeout(timer)
-      requestIdRef.current += 1
+      latestSearch.dropAll()
       setLoading(false)
     }
-  }, [query])
+  }, [query, latestSearch])
 
   // Close dropdown on outside click
   useEffect(() => {
