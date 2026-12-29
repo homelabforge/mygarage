@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Plus, Radio, RefreshCw } from 'lucide-react'
@@ -37,9 +37,19 @@ export default function PresetDrawer({ open, tab, onClose, onChanged }: Props): 
   const [vehicles, setVehicles] = useState<Vehicle[]>([])
   const [loadFailed, setLoadFailed] = useState(false)
   const [adding, setAdding] = useState(false)
+  // Every sensor reload takes a number and only the newest one lands, so a slow
+  // older answer can't put back devices a newer one already replaced.
+  const sensorsRequestRef = useRef(0)
 
   const loadSensors = useCallback(async (): Promise<void> => {
-    const list = await livelinkService.getDevices()
+    const requestId = ++sensorsRequestRef.current
+    const isLatest = (): boolean => requestId === sensorsRequestRef.current
+    const list = await livelinkService.getDevices().catch((error: unknown) => {
+      // A stale failure says nothing about the newer reload's sensors.
+      if (isLatest()) throw error
+      return null
+    })
+    if (!list || !isLatest()) return
     // In the order they were added (mopeka-t1, t2, ... t10), not the list's
     // own order, which moves whichever reported last to the top.
     setSensors(

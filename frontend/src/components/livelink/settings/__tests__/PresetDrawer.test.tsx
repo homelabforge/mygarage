@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
 import type { IntegrationTab } from '@/types/livelink'
+import { deferred } from '../../../../__tests__/deferred'
 
 const svc = vi.hoisted(() => ({ getDevices: vi.fn(), listPresets: vi.fn() }))
 vi.mock('@/services/livelinkService', () => ({ livelinkService: svc }))
@@ -36,6 +37,7 @@ import PresetDrawer from '../PresetDrawer'
 const TAB = { id: 'preset:mopeka', label: 'Mopeka', kind: 'generic_mqtt' } as unknown as IntegrationTab
 const PRESET = { name: 'mopeka', title: 'Mopeka', description: 'Mopeka Pro Check propane tank sensors.', kind: 'generic_mqtt', readings: [] }
 const device = (id: string, label: string, preset_key: string | null) => ({ device_id: id, label, preset_key, kind: 'generic_mqtt' })
+const deviceList = (...devices: ReturnType<typeof device>[]) => ({ total: devices.length, online_count: 0, devices })
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -110,6 +112,47 @@ describe('PresetDrawer', () => {
 
     expect(await screen.findByText('integrations.settingsLoadError')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'common:retry' })).toBeInTheDocument()
+  })
+
+  it('ends on the newer reload when two land out of order', async () => {
+    render(<PresetDrawer open tab={TAB} onClose={vi.fn()} onChanged={vi.fn()} />)
+    await screen.findByText('block Front tank')
+    const older = deferred<ReturnType<typeof deviceList>>()
+    const newer = deferred<ReturnType<typeof deviceList>>()
+    svc.getDevices.mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise)
+
+    fireEvent.click(screen.getByRole('button', { name: 'change Front tank' }))
+    fireEvent.click(screen.getByRole('button', { name: 'change Front tank' }))
+    await act(async () => {
+      newer.resolve(deviceList(device('mopeka-t1', 'Grey tank', 'mopeka')))
+    })
+    expect(screen.getByText('block Grey tank')).toBeInTheDocument()
+    await act(async () => {
+      older.resolve(deviceList(device('mopeka-t1', 'Front tank', 'mopeka')))
+    })
+
+    expect(screen.getByText('block Grey tank')).toBeInTheDocument()
+    expect(screen.queryByText('block Front tank')).not.toBeInTheDocument()
+  })
+
+  it("doesn't let an older reload's failure cover a newer one's sensors", async () => {
+    render(<PresetDrawer open tab={TAB} onClose={vi.fn()} onChanged={vi.fn()} />)
+    await screen.findByText('block Front tank')
+    const older = deferred<ReturnType<typeof deviceList>>()
+    const newer = deferred<ReturnType<typeof deviceList>>()
+    svc.getDevices.mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise)
+
+    fireEvent.click(screen.getByRole('button', { name: 'change Front tank' }))
+    fireEvent.click(screen.getByRole('button', { name: 'change Front tank' }))
+    await act(async () => {
+      newer.resolve(deviceList(device('mopeka-t1', 'Grey tank', 'mopeka')))
+    })
+    await act(async () => {
+      older.reject(new Error('boom'))
+    })
+
+    expect(screen.getByText('block Grey tank')).toBeInTheDocument()
+    expect(screen.queryByText('integrations.settingsLoadError')).not.toBeInTheDocument()
   })
 
   it('says so when there are no sensors yet', async () => {
