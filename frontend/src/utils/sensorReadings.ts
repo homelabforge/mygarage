@@ -4,9 +4,10 @@
  * both places.
  */
 
+import type { TFunction } from 'i18next'
+
 import type { Tone } from '@/components/ui'
 import type { LiveSensor, TelemetryLatestValue } from '@/types/livelink'
-import { parseAPITimestampMs } from './parseAPITimestamp'
 import type { ConvertedTelemetry } from './telemetryUnits'
 import { convertTelemetryValue } from './telemetryUnits'
 import { formatAtPrecision, type UnitFormat } from './unitFormat'
@@ -18,9 +19,6 @@ export interface ReadingShownAs {
   format?: ReadingFormat
   max_value?: number | null
 }
-
-/** The `t` these helpers take, and the components beside them share. */
-export type Translate = (key: string, options?: Record<string, unknown>) => string
 
 /** Which alert line a reading is past, as the server works it out. */
 type AlertBand = TelemetryLatestValue['alert_band']
@@ -68,7 +66,7 @@ export function formatSensorReading(
   unit: string | null,
   shownAs: ReadingShownAs,
   unitFormat: UnitFormat,
-  t: Translate,
+  t: TFunction,
 ): ConvertedTelemetry {
   switch (shownAs.format) {
     case 'boolean':
@@ -109,17 +107,16 @@ export function readingTone(band: AlertBand): Extract<Tone, 'danger' | 'warning'
  * `STALE_AFTER_MS` after the level. The count runs since the last good read,
  * so a newer non-zero one means nothing good has come in since.
  *
- * Both times are the server's, so a browser clock that's off can't move it.
- * No level means nothing to call old.
+ * Both times are the server's, already parsed to ms, so a browser clock
+ * that's off can't move it. No level means nothing to call old.
  */
 export function levelIsOld(
-  level: TelemetryLatestValue | undefined,
+  levelAt: number | undefined,
   rejected: TelemetryLatestValue | undefined,
+  rejectedAt: number | undefined,
 ): boolean {
-  if (!level || !rejected || !(rejected.value > 0)) return false
-  const levelAt = parseAPITimestampMs(level.timestamp)
-  const rejectedAt = parseAPITimestampMs(rejected.timestamp)
-  return levelAt !== null && rejectedAt !== null && rejectedAt - levelAt > STALE_AFTER_MS
+  if (levelAt === undefined || rejectedAt === undefined || !rejected || !(rejected.value > 0)) return false
+  return rejectedAt - levelAt > STALE_AFTER_MS
 }
 
 /** What one tank card shows. */

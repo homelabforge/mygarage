@@ -53,7 +53,7 @@ export default function SensorForm({ preset, vehicles, onCreated, onCancel }: Pr
   const [vin, setVin] = useState('')
   // What the tank holds picks the level's starting alert lines, so it's asked
   // here rather than left to a later edit that would reset them.
-  const [contents, setContents] = useState<TankContents | null>(preset.default_contents ?? offered[0] ?? null)
+  const [contents, setContents] = useState<TankContents | null>(preset.default_contents ?? null)
   const [level, setLevel] = useState('')
   const [topics, setTopics] = useState<Record<string, string>>({})
   // A ref, not state: the suggestion lands after a network wait and must see
@@ -119,8 +119,8 @@ export default function SensorForm({ preset, vehicles, onCreated, onCancel }: Pr
         label: label.trim(),
         vin: vin || null,
         topics: chosen,
-        // A preset with no contents refuses one, so it gets none.
-        ...(offered.length > 0 && contents ? { contents } : {}),
+        // A preset with no contents has no default, so it sends none.
+        ...(contents ? { contents } : {}),
       })
       onCreated(device)
     } catch (err) {

@@ -35,19 +35,11 @@ interface Props {
   className?: string
 }
 
-interface Body {
-  x: number
-  y: number
-  width: number
-  height: number
-  radius: number
-}
-
-/** Each picture's body, in viewBox units. */
-const BODY: Record<TankShape, Body> = {
-  bottle: { x: 10, y: 34, width: 80, height: 116, radius: 30 },
-  holding: { x: 6, y: 46, width: 88, height: 80, radius: 16 },
-}
+/** Each picture's body, in viewBox units, as a `<rect>` takes it. */
+const BODY = {
+  bottle: { x: 10, y: 34, width: 80, height: 116, rx: 30 },
+  holding: { x: 6, y: 46, width: 88, height: 80, rx: 16 },
+} satisfies Record<TankShape, { x: number; y: number; width: number; height: number; rx: number }>
 
 const FILL_CLASS: Record<TankTone, string> = {
   // `--color-primary` is `var(--accent)`, so this follows the accent setting.
@@ -105,27 +97,20 @@ export default function TankGraphic({
   const holding = shape === 'holding'
   const clamped = level == null ? null : Math.min(100, Math.max(0, level))
   const fillHeight = clamped == null ? 0 : (body.height * clamped) / 100
-  const bodyShape = {
-    x: body.x,
-    y: body.y,
-    width: body.width,
-    height: body.height,
-    rx: body.radius,
-  }
   const middle = body.y + body.height / 2
 
   return (
     <svg viewBox="0 0 100 170" role="img" aria-label={label} className={className}>
       <defs>
         <clipPath id={clipId}>
-          <rect {...bodyShape} />
+          <rect {...body} />
         </clipPath>
       </defs>
 
       {holding ? <HoldingFittings /> : <BottleTop />}
 
       {/* Body, fill, outline: in that order so the outline stays crisp. */}
-      <rect {...bodyShape} className="fill-surface-2" />
+      <rect {...body} className="fill-surface-2" />
       {clamped != null ? (
         <rect
           x={body.x}
@@ -150,7 +135,7 @@ export default function TankGraphic({
           opacity="0.5"
         />
       )}
-      <rect {...bodyShape} fill="none" className="stroke-text-mute" strokeWidth="2.5" />
+      <rect {...body} fill="none" className="stroke-text-mute" strokeWidth="2.5" />
 
       {holding ? null : <BottleFoot />}
 

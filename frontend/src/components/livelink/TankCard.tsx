@@ -1,12 +1,13 @@
 import { useId } from 'react'
 import type { ReactElement } from 'react'
+import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
 import { formatDistanceToNow } from 'date-fns'
 
 import { Mono } from '@/components/ui'
 import type { LiveSensor, TankContents, TelemetryLatestValue } from '@/types/livelink'
 import { getDateFnsLocale } from '@/utils/dateUtils'
-import { parseAPITimestamp } from '@/utils/parseAPITimestamp'
+import { parseAPITimestampMs } from '@/utils/parseAPITimestamp'
 import {
   formatSensorReading,
   levelIsOld,
@@ -14,7 +15,6 @@ import {
   sensorReadingName,
   tankContent,
   tankLevelTone,
-  type Translate,
 } from '@/utils/sensorReadings'
 import { getParamDisplayName } from '@/utils/telemetryUnits'
 import type { UnitFormat } from '@/utils/unitFormat'
@@ -45,21 +45,24 @@ const TANK_SHAPE: Record<TankContents, TankShape> = {
   black_water: 'holding',
 }
 
+/** "about 1 hour ago", in the selected language. */
+const ago = (ms: number): string => formatDistanceToNow(ms, { addSuffix: true, locale: getDateFnsLocale() })
+
 /**
  * The word on the tank once a line is crossed, and what a screen reader hears.
  * Literal keys, one call each, so the i18n gate can see every one.
  */
 function describeLevel(
   fill: TelemetryLatestValue | undefined,
+  fillAt: number | undefined,
   old: boolean,
-  t: Translate,
+  t: TFunction,
 ): { status: string | null; label: string } {
   if (!fill) return { status: null, label: t('livelink.tankLevelUnknown') }
   const level = Math.round(fill.value)
   if (old) {
     // Its band was worked out on this same old level, so it says nothing new.
-    const at = parseAPITimestamp(fill.timestamp)
-    const age = at ? formatDistanceToNow(at, { addSuffix: true, locale: getDateFnsLocale() }) : ''
+    const age = fillAt !== undefined ? ago(fillAt) : ''
     return { status: t('livelink.tankOld'), label: t('livelink.tankLevelOld', { level, age }) }
   }
   switch (fill.alert_band) {
@@ -85,19 +88,25 @@ interface Props {
 export default function TankCard({ sensor, values, unitFormat }: Props): ReactElement {
   const { t } = useTranslation('vehicles')
   const headingId = useId()
+  // Each reading's server time, parsed once for the age line, the level's age
+  // and the old-level check. The fill and stale keys are among the readings.
+  const times = new Map<string, number>()
+  for (const reading of sensor.readings ?? []) {
+    const ms = parseAPITimestampMs(values.get(reading.param_key)?.timestamp)
+    if (ms !== null) times.set(reading.param_key, ms)
+  }
+  const newest = times.size > 0 ? Math.max(...times.values()) : null
   const fill = sensor.fill_key ? values.get(sensor.fill_key) : undefined
-  const old = levelIsOld(fill, sensor.stale_key ? values.get(sensor.stale_key) : undefined)
+  const fillAt = sensor.fill_key ? times.get(sensor.fill_key) : undefined
+  const old = levelIsOld(
+    fillAt,
+    sensor.stale_key ? values.get(sensor.stale_key) : undefined,
+    sensor.stale_key ? times.get(sensor.stale_key) : undefined,
+  )
   const { drawsTank, rows } = tankContent(sensor, values)
-  const { status, label } = describeLevel(fill, old, t)
+  const { status, label } = describeLevel(fill, fillAt, old, t)
   // No contents, or one this build doesn't know, gets the bottle.
   const shape = sensor.tank_contents ? TANK_SHAPE[sensor.tank_contents] : undefined
-
-  const times = (sensor.readings ?? []).flatMap((reading) => {
-    const at = values.get(reading.param_key)?.timestamp
-    const date = at ? parseAPITimestamp(at) : null
-    return date ? [date.getTime()] : []
-  })
-  const newest = times.length > 0 ? Math.max(...times) : null
 
   return (
     <section
@@ -159,9 +168,7 @@ export default function TankCard({ sensor, values, unitFormat }: Props): ReactEl
 
       {newest !== null ? (
         <p className="mt-3 text-xs text-text-mute">
-          {t('livelink.lastReading', {
-            age: formatDistanceToNow(newest, { addSuffix: true, locale: getDateFnsLocale() }),
-          })}
+          {t('livelink.lastReading', { age: ago(newest) })}
         </p>
       ) : null}
     </section>

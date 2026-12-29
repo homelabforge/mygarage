@@ -1,5 +1,6 @@
 import { useId, useState } from 'react'
 import type { ReactElement } from 'react'
+import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -9,7 +10,7 @@ import { livelinkService } from '@/services/livelinkService'
 import type { DeviceReading, LiveLinkParameterUpdate } from '@/types/livelink'
 import { parseDecimalInput, toInputText } from '@/utils/decimalInput'
 import { getActionErrorMessage } from '@/utils/httpErrorHandler'
-import { sensorReadingName, type Translate } from '@/utils/sensorReadings'
+import { sensorReadingName } from '@/utils/sensorReadings'
 import { getParamDisplayName } from '@/utils/telemetryUnits'
 
 /**
@@ -36,7 +37,7 @@ const FIELD = {
 } as const satisfies Record<Line, keyof DeviceReading & keyof LiveLinkParameterUpdate>
 
 /** A line's name beside its field. Literal keys, so the i18n gate sees each one. */
-function lineName(line: Line, t: Translate): string {
+function lineName(line: Line, t: TFunction): string {
   switch (line) {
     case 'low':
       return t('integrations.alertLow')
@@ -49,7 +50,8 @@ function lineName(line: Line, t: Translate): string {
 }
 
 /** Each critical line sits past its warning one: below Low, above High. */
-function orderProblem(parsed: ReadonlyArray<{ line: Line; value: number | null }>, t: Translate): string | null {
+// Mirrors `_check_alert_lines` in routes/livelink_admin.py, so the form says so before the save.
+function orderProblem(parsed: ReadonlyArray<{ line: Line; value: number | null }>, t: TFunction): string | null {
   const value = (line: Line): number | null | undefined => parsed.find((p) => p.line === line)?.value
   const low = value('low')
   const critical = value('critical')

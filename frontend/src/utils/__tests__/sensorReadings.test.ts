@@ -1,12 +1,13 @@
 import { describe, it, expect } from 'vitest'
+import type { TFunction } from 'i18next'
 import { formatSensorReading, readingTone, sensorReadingName, tankLevelTone } from '../sensorReadings'
 import { makeUnitFormat } from '../unitFormat'
 import { presetUnitsFor } from '@/types/units'
 
 const IMPERIAL = makeUnitFormat(presetUnitsFor('imperial', 'us'))
 /** Echoes the key and its options, so an assertion can see both. */
-const t = (key: string, options?: Record<string, unknown>): string =>
-  options ? `${key}${JSON.stringify(options)}` : key
+const t = ((key: string, options?: Record<string, unknown>): string =>
+  options ? `${key}${JSON.stringify(options)}` : key) as unknown as TFunction
 
 describe('sensorReadingName', () => {
   it("drops the sensor's name from the front", () => {

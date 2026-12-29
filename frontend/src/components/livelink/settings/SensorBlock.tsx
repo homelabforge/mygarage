@@ -204,7 +204,7 @@ export default function SensorBlock({ device, preset, vehicles, onChanged }: Pro
             aria-label={t('integrations.tankContentsFor', { name })}
             aria-describedby={`${idBase}-contents-hint`}
             size="sm"
-            value={contents ?? preset.default_contents ?? ''}
+            value={contents ?? ''}
             disabled={busy}
             onChange={(e) => {
               const picked = offeredContents(offered, e.target.value)
