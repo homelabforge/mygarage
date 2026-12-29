@@ -5,16 +5,14 @@ migration is tested alone, without create_all. Parameterised over SQLite and
 PostgreSQL via `engine_for_migration`.
 """
 
-import importlib
-from pathlib import Path
 from types import ModuleType
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, MetaData, inspect, text
+from sqlalchemy import Engine, inspect, text
 from sqlalchemy.exc import IntegrityError
 
-from tests.migrations._loader import load_migration
+from tests.migrations._loader import load_migration, metadata
 from tests.migrations.test_schema_parity import _schema_snapshot
 
 pytestmark = pytest.mark.migrations
@@ -44,18 +42,6 @@ _LINE_INSERT = (
 
 def _load() -> ModuleType:
     return load_migration(_NAME)
-
-
-def _metadata() -> MetaData:
-    """Every model registered, so create_all builds the whole schema the FKs need."""
-    import app.models as models_pkg
-
-    for py in sorted(Path(models_pkg.__file__).parent.glob("*.py")):
-        if py.stem != "__init__":
-            importlib.import_module(f"app.models.{py.stem}")
-    from app.database import Base
-
-    return Base.metadata
 
 
 def _make_178_fuel_records(engine: Engine) -> None:
@@ -189,7 +175,7 @@ def test_create_all_matches_the_migration(engine_for_migration: tuple[str, Engin
     with engine.begin() as conn:
         conn.execute(text(f"DROP TABLE {_TABLE}"))
         conn.execute(text("DROP TABLE fuel_records"))
-    _metadata().create_all(engine)
+    metadata().create_all(engine)
     built = (_shape(engine), _indexes(engine))
 
     assert migrated == built
@@ -201,7 +187,7 @@ def test_179_after_create_all_leaves_one_unique_index(
 ) -> None:
     """Production order: init_db runs create_all, then the runner reaches 179."""
     _dialect, engine, _url = engine_for_migration
-    _metadata().create_all(engine)
+    metadata().create_all(engine)
     _load().upgrade(engine)
 
     assert _indexes(engine) == [(_INDEX, ["fuel_record_id", "position"], True)]

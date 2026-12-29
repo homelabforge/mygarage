@@ -13,7 +13,7 @@ from datetime import date
 from pathlib import Path
 
 import pytest
-from sqlalchemy import Engine, MetaData, create_engine, inspect, text
+from sqlalchemy import Engine, create_engine, inspect, text
 from sqlalchemy.orm import Session
 
 import app.migrations as _m
@@ -22,6 +22,7 @@ from app.models.brake import BrakeAxle, BrakeJob, BrakeMeasurement, BrakeReminde
 from app.models.reminder import Reminder
 from app.models.tire import Tire, TireMountPeriod, TireReading
 from app.models.vehicle import Vehicle
+from tests.migrations._loader import metadata
 
 pytestmark = pytest.mark.migrations
 
@@ -40,18 +41,6 @@ def _load():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
-
-
-def _metadata() -> MetaData:
-    """Every model registered, so create_all builds the whole schema the FKs need."""
-    import app.models as models_pkg
-
-    for py in sorted(Path(models_pkg.__file__).parent.glob("*.py")):
-        if py.stem != "__init__":
-            importlib.import_module(f"app.models.{py.stem}")
-    from app.database import Base
-
-    return Base.metadata
 
 
 def _upgrade(engine: Engine) -> None:
@@ -145,7 +134,7 @@ def _titles(engine: Engine) -> dict[int, str]:
 @pytest.mark.parametrize("engine_for_migration", ["sqlite", "pg"], indirect=True)
 def test_unambiguous_bike_remaps(engine_for_migration):
     _dialect, engine, _url = engine_for_migration
-    _metadata().create_all(engine)
+    metadata().create_all(engine)
     with Session(engine) as s:
         _vehicle(s, _BIKE, "Motorcycle")
         front = _tire(s, _BIKE, "FL")
@@ -172,7 +161,7 @@ def test_unambiguous_bike_remaps(engine_for_migration):
 @pytest.mark.parametrize("engine_for_migration", ["sqlite", "pg"], indirect=True)
 def test_ambiguous_axle_left_alone(engine_for_migration):
     _dialect, engine, _url = engine_for_migration
-    _metadata().create_all(engine)
+    metadata().create_all(engine)
     with Session(engine) as s:
         _vehicle(s, _BIKE, "Motorcycle")
         _tire(s, _BIKE, "FL")
@@ -193,7 +182,7 @@ def test_codes_count_across_the_whole_family(engine_for_migration):
     # guard: kills a per-table decision. The tire sits at FL today but an old
     # stint had it at FR, so the front axle used two codes across the family.
     _dialect, engine, _url = engine_for_migration
-    _metadata().create_all(engine)
+    metadata().create_all(engine)
     with Session(engine) as s:
         _vehicle(s, _BIKE, "Motorcycle")
         tire = _tire(s, _BIKE, "FL")
@@ -210,7 +199,7 @@ def test_codes_count_across_the_whole_family(engine_for_migration):
 @pytest.mark.parametrize("engine_for_migration", ["sqlite", "pg"], indirect=True)
 def test_families_independent(engine_for_migration):
     _dialect, engine, _url = engine_for_migration
-    _metadata().create_all(engine)
+    metadata().create_all(engine)
     with Session(engine) as s:
         _vehicle(s, _BIKE, "Motorcycle")
         _tire(s, _BIKE, "FL")
@@ -232,7 +221,7 @@ def test_families_independent(engine_for_migration):
 @pytest.mark.parametrize("engine_for_migration", ["sqlite", "pg"], indirect=True)
 def test_car_untouched(engine_for_migration):
     _dialect, engine, _url = engine_for_migration
-    _metadata().create_all(engine)
+    metadata().create_all(engine)
     with Session(engine) as s:
         _vehicle(s, _CAR, "Car")
         _tire(s, _CAR, "FL")
@@ -249,7 +238,7 @@ def test_car_untouched(engine_for_migration):
 @pytest.mark.parametrize("engine_for_migration", ["sqlite", "pg"], indirect=True)
 def test_override_untouched(engine_for_migration):
     _dialect, engine, _url = engine_for_migration
-    _metadata().create_all(engine)
+    metadata().create_all(engine)
     with Session(engine) as s:
         _vehicle(s, _BIKE, "Motorcycle", layout="four")
         _tire(s, _BIKE, "FL")
@@ -266,7 +255,7 @@ def test_override_untouched(engine_for_migration):
 @pytest.mark.parametrize("engine_for_migration", ["sqlite", "pg"], indirect=True)
 def test_none_type_with_tires_pinned_four(engine_for_migration):
     _dialect, engine, _url = engine_for_migration
-    _metadata().create_all(engine)
+    metadata().create_all(engine)
     with Session(engine) as s:
         _vehicle(s, _BOAT, "Boat")
         _tire(s, _BOAT, "FL")
@@ -307,7 +296,7 @@ def test_none_type_with_tires_pinned_four(engine_for_migration):
 @pytest.mark.parametrize("engine_for_migration", ["sqlite", "pg"], indirect=True)
 def test_none_type_without_data_stays_null(engine_for_migration):
     _dialect, engine, _url = engine_for_migration
-    _metadata().create_all(engine)
+    metadata().create_all(engine)
     with Session(engine) as s:
         _vehicle(s, _BOAT, "Boat")
         _vehicle(s, "SMALLMIG155000001", "SmallEngine")
@@ -326,7 +315,7 @@ def test_none_type_without_data_stays_null(engine_for_migration):
 @pytest.mark.parametrize("engine_for_migration", ["sqlite", "pg"], indirect=True)
 def test_spare_on_bike_left(engine_for_migration):
     _dialect, engine, _url = engine_for_migration
-    _metadata().create_all(engine)
+    metadata().create_all(engine)
     with Session(engine) as s:
         _vehicle(s, _BIKE, "Bicycle")
         _tire(s, _BIKE, "FL")
@@ -345,7 +334,7 @@ def test_a_target_code_already_there_makes_the_axle_ambiguous(engine_for_migrati
     # guard: an F row next to an FL one would collide on uq_tires_vin_position
     # if FL moved, which would fail the FATAL migration and stop the boot.
     _dialect, engine, _url = engine_for_migration
-    _metadata().create_all(engine)
+    metadata().create_all(engine)
     with Session(engine) as s:
         _vehicle(s, _BIKE, "EBike")
         _tire(s, _BIKE, "FL")
@@ -363,7 +352,7 @@ def test_a_target_code_already_there_makes_the_axle_ambiguous(engine_for_migrati
 @pytest.mark.parametrize("engine_for_migration", ["sqlite", "pg"], indirect=True)
 def test_low_tread_title_follows(engine_for_migration):
     _dialect, engine, _url = engine_for_migration
-    _metadata().create_all(engine)
+    metadata().create_all(engine)
     with Session(engine) as s:
         _vehicle(s, _BIKE, "Motorcycle")
         front = _tire(s, _BIKE, "FL")
@@ -404,7 +393,7 @@ def test_low_tread_title_follows(engine_for_migration):
 @pytest.mark.parametrize("engine_for_migration", ["sqlite", "pg"], indirect=True)
 def test_a_second_run_changes_nothing(engine_for_migration):
     _dialect, engine, _url = engine_for_migration
-    _metadata().create_all(engine)
+    metadata().create_all(engine)
     with Session(engine) as s:
         _vehicle(s, _BIKE, "Motorcycle")
         _tire(s, _BIKE, "FL")
@@ -440,7 +429,7 @@ def test_is_fatal_and_atomic(engine_for_migration, monkeypatch: pytest.MonkeyPat
     # A remap that blows up after the pin rolls the pin back too, 155 stays
     # unstamped, and the failure stops the boot.
     _dialect, engine, url = engine_for_migration
-    _metadata().create_all(engine)
+    metadata().create_all(engine)
     with Session(engine) as s:
         _vehicle(s, _BOAT, "Boat")
         _tire(s, _BOAT, "FL")

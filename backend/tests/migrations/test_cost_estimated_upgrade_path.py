@@ -13,7 +13,6 @@ directory. Same numbers as 163's own tests: a July 2025 purchase of 5 for
 $30.00, a June 2026 purchase of 5 for $37.45, a visit on 2025-07-17 using 5.
 """
 
-import importlib
 import types
 from collections.abc import Awaitable, Callable
 from datetime import date
@@ -21,11 +20,11 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
-from sqlalchemy import Engine, MetaData, inspect, text
+from sqlalchemy import Engine, inspect, text
 from sqlalchemy.orm import Session
 
 from app.migrations.runner import MigrationRunner, run_migrations
-from tests.migrations._loader import MIGRATIONS_DIR, load_migration
+from tests.migrations._loader import MIGRATIONS_DIR, load_migration, metadata
 
 pytestmark = pytest.mark.migrations
 
@@ -42,21 +41,9 @@ _ADJUST = 3  # supply 1, standalone adjustment
 _FROZEN = 4  # supply 1, on visit 1, a frozen unit and no cost
 
 
-def _metadata() -> MetaData:
-    """Every model registered, so create_all builds the whole schema."""
-    import app.models as models_pkg
-
-    for py in sorted(Path(models_pkg.__file__).parent.glob("*.py")):
-        if py.stem != "__init__":
-            importlib.import_module(f"app.models.{py.stem}")
-    from app.database import Base
-
-    return Base.metadata
-
-
 def _old_disk(engine: Engine) -> None:
     """The full schema without ``cost_estimated``, and the #307 rows, all unpriced."""
-    _metadata().create_all(engine)
+    metadata().create_all(engine)
     from app.models.service_line_item import ServiceLineItem
     from app.models.service_visit import ServiceVisit
     from app.models.supply import Supply, SupplyPurchase, SupplyUsage
@@ -186,7 +173,7 @@ def boot(
         app_url = url.replace("sqlite://", "sqlite+aiosqlite://", 1)
         monkeypatch.setattr(database, "engine", create_async_engine(app_url))
         monkeypatch.setattr(settings, "database_url", app_url)
-    _metadata()
+    metadata()
 
     async def run() -> None:
         try:
