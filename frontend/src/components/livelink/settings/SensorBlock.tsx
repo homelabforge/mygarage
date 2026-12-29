@@ -6,6 +6,7 @@ import { Check, Pencil, SlidersHorizontal, Trash2 } from 'lucide-react'
 
 import { Button, IconButton, Input, Select, useConfirm } from '@/components/ui'
 import { useCanManageInstance } from '@/hooks/useCanManageInstance'
+import { useLatestRequest } from '@/hooks/useLatestRequest'
 import { livelinkService } from '@/services/livelinkService'
 import type { DeviceReadingsResponse, LiveLinkDevice, LiveLinkDeviceUpdate } from '@/types/livelink'
 import type { PresetInfo } from '@/types/livelinkTopicMap'
@@ -52,15 +53,21 @@ export default function SensorBlock({ device, preset, vehicles, onChanged }: Pro
   const [label, setLabel] = useState(device.label ?? '')
   const [showMappings, setShowMappings] = useState(false)
   const [busy, setBusy] = useState(false)
+  // A save reloads the readings while the mount's load may still be out. The
+  // older answer has the old lines, so only the newest one lands.
+  const latestReadings = useLatestRequest()
 
   const loadReadings = useCallback(async (): Promise<void> => {
     setReadingsFailed(false)
+    const request = livelinkService.getDeviceReadings(device.device_id)
+    const isLatest = latestReadings.begin(request)
     try {
-      setReadings(await livelinkService.getDeviceReadings(device.device_id))
+      const loaded = await request
+      if (isLatest()) setReadings(loaded)
     } catch {
-      setReadingsFailed(true)
+      if (isLatest()) setReadingsFailed(true)
     }
-  }, [device.device_id])
+  }, [device.device_id, latestReadings])
 
   useEffect(() => {
     void loadReadings()

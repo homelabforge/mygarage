@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { ReactNode } from 'react'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
 import { toast } from 'sonner'
 import type { LiveLinkDevice } from '@/types/livelink'
 import type { PresetInfo } from '@/types/livelinkTopicMap'
@@ -41,9 +41,10 @@ vi.mock('../DeviceReadingsList', () => ({
 }))
 
 // Its own suite too: here, that it gets the readings and a save reloads them.
+// `data-lines` says which lines the readings it got offer.
 vi.mock('../SensorAlerts', () => ({
-  default: ({ readings, sensorLabel, onSaved }: { readings: unknown[]; sensorLabel?: string; onSaved: () => void }) => (
-    <button type="button" onClick={onSaved}>
+  default: ({ readings, sensorLabel, onSaved }: { readings: { alert_lines?: string[] }[]; sensorLabel?: string; onSaved: () => void }) => (
+    <button type="button" onClick={onSaved} data-lines={readings.map((r) => (r.alert_lines ?? []).join('+')).join(',')}>
       alerts for {sensorLabel} over {readings.length}
     </button>
   ),
@@ -52,6 +53,8 @@ vi.mock('../SensorAlerts', () => ({
 import SensorBlock from '../SensorBlock'
 import { Drawer } from '../../../ui'
 import { answerConfirm, escapeConfirm, withConfirm } from '../../../../__tests__/confirmHelpers'
+import { deferred } from '../../../../__tests__/deferred'
+import type { DeviceReadingsResponse } from '@/types/livelink'
 
 const VEHICLE = { vin: '4EZFD3821P6080615', nickname: 'Durango', year: 2023, make: 'KZ', model: 'Durango' }
 const PRESET: PresetInfo = {
@@ -96,6 +99,15 @@ const renderInDrawer = (device = sensor()) => {
   })
   return shown
 }
+
+/** The level's readings, offering `lines` as its alert lines. */
+const levelReadings = (lines: string[]): DeviceReadingsResponse =>
+  ({
+    device_id: 'mopeka-t1',
+    vin: VEHICLE.vin,
+    online: true,
+    readings: [{ param_key: 'PROPANE_T1_LEVEL_PCT', alert_lines: lines }],
+  }) as unknown as DeviceReadingsResponse
 
 const contentsPicker = (): HTMLElement | null => screen.queryByRole('combobox', { name: 'integrations.tankContentsFor' })
 
@@ -273,6 +285,35 @@ describe('SensorBlock', () => {
     rerender(sensor({ tank_contents: 'fresh_water' }))
 
     expect(contentsPicker()).toHaveValue('fresh_water')
+  })
+
+  it.each([
+    ['resolves', (late: ReturnType<typeof deferred<DeviceReadingsResponse>>) => late.resolve(levelReadings(['low', 'critical']))],
+    ['fails', (late: ReturnType<typeof deferred<DeviceReadingsResponse>>) => late.reject(new Error('stale'))],
+  ])('keeps the lines a flip reloaded when the older load %s after it', async (_how, settleLate) => {
+    // The mount's load is still out when the flip to grey water reloads. The
+    // flip's answer lands first; the older one, with propane's low pair or an
+    // error, must not land on top of it.
+    const mount = deferred<DeviceReadingsResponse>()
+    const afterFlip = deferred<DeviceReadingsResponse>()
+    svc.getDeviceReadings.mockReturnValueOnce(mount.promise).mockReturnValueOnce(afterFlip.promise)
+    renderInDrawer()
+    fireEvent.change(await screen.findByRole('combobox', { name: 'integrations.tankContentsFor' }), {
+      target: { value: 'grey_water' },
+    })
+    await waitFor(() => expect(svc.getDeviceReadings).toHaveBeenCalledTimes(2))
+
+    await act(async () => afterFlip.resolve(levelReadings(['high', 'critical_high'])))
+    expect(await screen.findByText('alerts for Front tank over 1')).toHaveAttribute('data-lines', 'high+critical_high')
+
+    await act(async () => {
+      settleLate(mount)
+      await mount.promise.catch(() => undefined)
+    })
+
+    expect(screen.getByText('alerts for Front tank over 1')).toHaveAttribute('data-lines', 'high+critical_high')
+    expect(screen.queryByText('integrations.readingsLoadError')).not.toBeInTheDocument()
+    expect(screen.queryByText('integrations.sensorStatusFailed')).not.toBeInTheDocument()
   })
 
   it("stays on the server's contents when the PUT fails, and reloads nothing (guard)", async () => {
