@@ -2297,8 +2297,8 @@
     {
       "path": "src/components/livelink/TankGraphic.tsx",
       "disposition": "no unit behaviour",
-      "digest": "f426c92553645530413c086f610df42955739c2a5567a23bf55a8abae32cdd25",
-      "reason": "no unit behaviour: an SVG bottle filled to a level given in percent (2026-09-22, tank cards). A percent is not a unit the system converts; the fill colour is by level threshold. 2026-09-22 (alert lines): the fill colour is now given by the caller. No unit behaviour. 2026-09-24 (accent fill): an optional word under the level. No unit behaviour. 2026-12-29 (tank contents): a second picture, a squat holding tank, in the same viewBox, and a muted fill tone. Still a percent level and no unit. 2026-12-29 (cleanup): BODY names its corner radius `rx` and is spread straight onto the rects, checked with satisfies instead of an interface. Same shapes; no unit."
+      "digest": "e0f3ea0e4f16908b929b8536dbe783c3632ea6f04b86edcbef74608e8e4f5952",
+      "reason": "no unit behaviour: an SVG bottle filled to a level given in percent (2026-09-22, tank cards). A percent is not a unit the system converts; the fill colour is by level threshold. 2026-09-22 (alert lines): the fill colour is now given by the caller. No unit behaviour. 2026-09-24 (accent fill): an optional word under the level. No unit behaviour. 2026-12-29 (tank contents): a second picture, a squat holding tank, in the same viewBox, and a muted fill tone. Still a percent level and no unit. 2026-12-29 (cleanup): BODY names its corner radius `rx` and is spread straight onto the rects, checked with satisfies instead of an interface. Same shapes; no unit. 2026-12-29 (cleanup): the satisfies line carries i18n-exempt, because the hardcoded-strings gate reads `} satisfies Record<` as JSX text. A comment only; no unit."
     },
     {
       "path": "src/components/livelink/VehicleLiveLinkWidget.tsx",
