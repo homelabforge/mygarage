@@ -222,10 +222,16 @@ function scanMultilineJsx(rawSource: string, rel: string): Finding[] {
     if ((m.index ?? 0) > 0 && source[(m.index ?? 0) - 1] === '=') continue
     if (CODE_PUNCTUATION.test(raw)) continue
     // `} as Record<...>` is a TS assertion, not text after an expression: the
-    // segment is just `as TypeName` and its `<` opens a generic. Anything more in
-    // it is prose, and so is a `<` that turns out to be a tag.
+    // segment is just `as TypeName` and its `<` opens a generic. `satisfies` is
+    // the same shape. Anything more in it is prose, and so is a `<` that turns
+    // out to be a tag.
     const end = (m.index ?? 0) + m[0].length
-    if (opener === '}' && closer === '<' && /^\s*as\s+[A-Z][\w.]*$/.test(raw) && opensGeneric(source, end))
+    if (
+      opener === '}' &&
+      closer === '<' &&
+      /^\s*(?:as|satisfies)\s+[A-Z][\w.]*$/.test(raw) &&
+      opensGeneric(source, end)
+    )
       continue
     // string literals and code identifiers, never JSX prose (which uses &apos;)
     if (/['"`]/.test(raw)) continue

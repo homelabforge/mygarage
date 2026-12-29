@@ -39,7 +39,7 @@ interface Props {
 const BODY = {
   bottle: { x: 10, y: 34, width: 80, height: 116, rx: 30 },
   holding: { x: 6, y: 46, width: 88, height: 80, rx: 16 },
-} satisfies Record<TankShape, { x: number; y: number; width: number; height: number; rx: number }> // i18n-exempt: a type, not text
+} satisfies Record<TankShape, { x: number; y: number; width: number; height: number; rx: number }>
 
 const FILL_CLASS: Record<TankTone, string> = {
   // `--color-primary` is `var(--accent)`, so this follows the accent setting.

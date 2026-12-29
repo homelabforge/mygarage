@@ -33,6 +33,15 @@ describe('validate-hardcoded-strings: JSX text beside an {expression}', () => {
     expect(scan('const m = {\n  a: 1,\n} as Record<string, number>\n')).toEqual([])
   })
 
+  it('ignores a satisfies clause after an object literal, as it does an assertion', () => {
+    // TankGraphic's BODY tripped it: `} satisfies Record<` read as JSX text.
+    expect(scan('const m = ({ a: 1 } satisfies Record<string, number>)\n')).toEqual([])
+    expect(scan('const m = {\n  a: 1,\n} satisfies Record<string, { x: number }>\n')).toEqual([])
+    // Guards: prose reading "satisfies Something" is still prose.
+    expect(scan('<p>{name} satisfies Owner {suffix}</p>\n')).toEqual(['satisfies Owner'])
+    expect(scan('<p>{name} satisfies Owner<b>x</b></p>\n')).toEqual(['satisfies Owner'])
+  })
+
   it('keeps prose that happens to read "as Something" after an expression', () => {
     expect(scan('<p>Signed in {name} as Owner</p>\n')).toEqual(['Signed in', 'as Owner'])
   })
