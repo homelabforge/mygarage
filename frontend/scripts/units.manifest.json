@@ -3904,8 +3904,8 @@
     {
       "path": "src/hooks/useLatestRequest.ts",
       "disposition": "no unit behaviour",
-      "digest": "21cec6ab266e2950ec5eb59066a66423dff01303e6adcd9a12f646e264927eec",
-      "reason": "2026-12-29 (cleanup): new. Read in full: a generic hook that numbers a component's requests so only the newest touches state (begin, and dropAll for cleanups), used by PresetDrawer, Analytics and VendorSearch. A counter only; no quantity and names no unit. 2026-12-29 (review fix): begin can take the request's promise so it counts as pending until it settles, and dropAll says whether the newest one was. Still a counter only; no quantity or unit."
+      "digest": "aaad2391ae030617744906a3c508b365dd6b36204572a10d06765f5292b33b7f",
+      "reason": "2026-12-29 (cleanup): new. Read in full: a generic hook that numbers a component's requests so only the newest touches state (begin, and dropAll for cleanups), used by PresetDrawer, Analytics and VendorSearch. A counter only; no quantity and names no unit. 2026-12-29 (review fix): begin can take the request's promise so it counts as pending until it settles, and dropAll says whether the newest one was. Still a counter only; no quantity or unit. 2026-12-29 (final review): the handle lives in useState instead of useMemo, which React may drop. Still a counter only; no quantity or unit."
     },
     {
       "path": "src/hooks/useMarkCarry.ts",
