@@ -14,6 +14,7 @@ import {
   sensorReadingName,
   tankContent,
   tankLevelTone,
+  type TankTone,
 } from '@/utils/sensorReadings'
 import { getParamDisplayName } from '@/utils/telemetryUnits'
 import type { UnitFormat } from '@/utils/unitFormat'
@@ -33,7 +34,9 @@ import TankGraphic, { type TankShape } from './TankGraphic'
  * A crossed line is also said in words, on the tank and to a screen reader.
  * The amber and red accents fill a normal tank in nearly the alert's own
  * colour, so colour alone cannot carry it. A level that hasn't been measured
- * since (`levelIsOld`) is drawn muted and says so instead.
+ * since (`levelIsOld`) says so instead, and is drawn grey unless it's past a
+ * line: then it keeps the line's colour, so a tank that crossed Critical and
+ * then lost its echo can't go quiet.
  */
 
 /** Which picture each contents gets. Keyed by the generated union, so a new value fails tsc here. */
@@ -57,7 +60,8 @@ function describeLevel(
   if (!fill) return { status: null, label: t('livelink.tankLevelUnknown') }
   const level = Math.round(fill.value)
   if (old) {
-    // Its band was worked out on this same old level, so it says nothing new.
+    // "Old" beats the band's word: the band is on this same old level. Its
+    // colour stays on the tank (`levelTone`).
     const age = fillAt !== undefined ? timeAgo(fillAt) : ''
     return { status: t('livelink.tankOld'), label: t('livelink.tankLevelOld', { level, age }) }
   }
@@ -72,6 +76,12 @@ function describeLevel(
     default:
       return { status: null, label: t('livelink.tankLevel', { level }) }
   }
+}
+
+/** The tank's colour. An old level goes grey only while it's past no line. */
+function levelTone(fill: TelemetryLatestValue | undefined, old: boolean): TankTone {
+  const tone = tankLevelTone(fill?.alert_band)
+  return old && tone === 'accent' ? 'muted' : tone
 }
 
 interface Props {
@@ -126,7 +136,7 @@ export default function TankCard({ sensor, values, unitFormat }: Props): ReactEl
         {drawsTank ? (
           <TankGraphic
             level={fill?.value ?? null}
-            tone={old ? 'muted' : tankLevelTone(fill?.alert_band)}
+            tone={levelTone(fill, old)}
             shape={shape}
             status={status}
             label={label}

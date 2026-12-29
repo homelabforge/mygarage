@@ -72,7 +72,7 @@ afterEach(() => {
 })
 
 describe('TankCard: a level not measured since', () => {
-  it('marks the level old once rejected reads come more than 5 minutes after it', () => {
+  it('marks the level old once rejected reads come more than 5 minutes after it, grey while past no line', () => {
     const { container } = render(card([level(), rejected(3, after(5 * 60 + 1))]))
 
     expect(screen.getByText('Old reading')).toBeInTheDocument()
@@ -82,13 +82,25 @@ describe('TankCard: a level not measured since', () => {
     expect(screen.getByText('Connected')).toBeInTheDocument()
   })
 
-  it("puts the old marker over the band: the band was worked out on a level that's no longer measured", () => {
-    const { container } = render(card([level({ alert_band: 'critical_high' }), rejected(2, after(3600))]))
+  it.each([
+    ['critical_high', 'fill-danger', 'Critical'],
+    ['critical', 'fill-danger', 'Critical'],
+    ['high', 'fill-warning', 'High'],
+    ['low', 'fill-warning', 'Low'],
+  ] as const)(
+    'keeps the %s colour on an old level past a line, and says it is old',
+    (band, fillClass, bandWord) => {
+      // A black tank that crossed Critical and then lost its echo must not go
+      // grey: the last level it measured is still past the line.
+      const { container } = render(card([level({ alert_band: band }), rejected(2, after(3600))]))
 
-    expect(screen.getByText('Old reading')).toBeInTheDocument()
-    expect(screen.queryByText('Critical')).not.toBeInTheDocument()
-    expect(fill(container)).toHaveClass('fill-text-faint')
-  })
+      expect(screen.getByText('Old reading')).toBeInTheDocument()
+      expect(screen.queryByText(bandWord)).not.toBeInTheDocument()
+      expect(tank()).toHaveAccessibleName(OLD_LABEL)
+      expect(fill(container)).toHaveClass(fillClass)
+      expect(fill(container)).not.toHaveClass('fill-text-faint')
+    },
+  )
 
   it('shows no marker while every read since the level is good (guard)', () => {
     // Guard: passes on main, which has no marker. Its pair is the first test: the same

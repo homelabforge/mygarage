@@ -179,10 +179,11 @@ no notification service takes it, it tries again after the alert cooldown.
 WiCAN readings keep repeating their alerts every alert cooldown.
 
 A level the sensor hasn't been able to measure again is marked **Old reading**
-on the Live tab and drawn grey instead of its usual colour. That shows once the
-sensor's **Rejected readings** count is above 0 and more than 5 minutes newer
-than the level, so it needs the rejected readings topic mapped. A tank with no
-level has nothing to mark.
+on the Live tab and drawn grey unless it's past a line. Past one, it keeps that
+line's amber or red, so a tank that crossed Critical and then lost its echo
+still looks it. That shows once the sensor's **Rejected readings** count is
+above 0 and more than 5 minutes newer than the level, so it needs the rejected
+readings topic mapped. A tank with no level has nothing to mark.
 
 #### Reading Mopeka values
 
