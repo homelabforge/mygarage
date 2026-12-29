@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 from collections.abc import AsyncGenerator
+from dataclasses import dataclass
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -30,12 +31,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.livelink_device import LiveLinkDevice
 from app.models.livelink_parameter import LiveLinkParameter
 from app.models.livelink_topic_map import LiveLinkTopicMap
-from app.services import livelink_alerts
+from app.services import livelink_alerts, livelink_service
 from app.services.livelink_alerts import ThresholdAlert
 from app.services.livelink_ingest import ingest
 from app.services.livelink_sources.base import MqttEnvelope
 from app.services.livelink_sources.generic_mqtt import GenericMqttModule
 from app.services.livelink_sources.presets import PRESETS
+from app.services.livelink_sources.presets.contents import TankContents
 from app.services.livelink_sources.presets.sensors import create_sensor, delete_sensor_readings
 from app.services.livelink_sources.wican import WicanModule
 from app.services.post_commit import drain
@@ -512,41 +514,48 @@ async def test_a_parameter_deleted_while_the_send_is_out_writes_nothing(
 MOPEKA = PRESETS["mopeka"]
 
 
+@dataclass(frozen=True)
+class _Sensor:
+    vin: str
+    device_id: str
+    topic: str
+    #: The level's parameter key.
+    key: str
+
+
+async def _make_sensor(db: AsyncSession, make_livelink_vehicle, contents: TankContents) -> _Sensor:
+    """A Mopeka sensor made the way the preset makes one, its level mapped."""
+    vin, _wican_device = await make_livelink_vehicle("b61", str(next(_SEQ)))
+    topic = f"test/b61/{next(_SEQ)}/{contents}/level_percent"
+    device = await create_sensor(db, MOPEKA, "Tank", vin, {"LEVEL_PCT": topic}, contents=contents)
+    await db.commit()
+    index = MOPEKA.index_of_device(device.device_id)
+    assert index is not None
+    return _Sensor(vin, device.device_id, topic, MOPEKA.key(index, "LEVEL_PCT"))
+
+
+async def _remove_sensor(db: AsyncSession, device_id: str) -> None:
+    await drain()
+    await db.rollback()
+    # The rollback expired it; read it again rather than lazy load in async.
+    device = (
+        await db.execute(select(LiveLinkDevice).where(LiveLinkDevice.device_id == device_id))
+    ).scalar_one()
+    await delete_sensor_readings(db, device)
+    await db.execute(delete(LiveLinkTopicMap).where(LiveLinkTopicMap.device_id == device_id))
+    await db.execute(delete(LiveLinkDevice).where(LiveLinkDevice.device_id == device_id))
+    await db.commit()
+
+
 @pytest_asyncio.fixture
 async def grey_sensor(
     db_session: AsyncSession, make_livelink_vehicle
 ) -> AsyncGenerator[tuple[str, str]]:
-    """A Mopeka sensor made the way the preset makes one, with its level's
-    lines moved to the high side by hand. (topic, level key); gone afterwards."""
-    vin, _wican_device = await make_livelink_vehicle("b61", str(next(_SEQ)))
-    topic = f"test/b61/{next(_SEQ)}/grey/level_percent"
-    device = await create_sensor(db_session, MOPEKA, "Grey tank", vin, {"LEVEL_PCT": topic})
-    await db_session.commit()
-    device_id = device.device_id
-    index = MOPEKA.index_of_device(device_id)
-    assert index is not None
-    key = MOPEKA.key(index, "LEVEL_PCT")
-    level = await _row(db_session, key)
-    level.warning_min = None
-    level.critical_min = None
-    level.warning_max = 75.0
-    level.critical_max = 90.0
-    await db_session.commit()
-    yield topic, key
-    await drain()
-    await db_session.rollback()
-    # The rollback expired it; read it again rather than lazy load in async.
-    device = (
-        await db_session.execute(
-            select(LiveLinkDevice).where(LiveLinkDevice.device_id == device_id)
-        )
-    ).scalar_one()
-    await delete_sensor_readings(db_session, device)
-    await db_session.execute(
-        delete(LiveLinkTopicMap).where(LiveLinkTopicMap.device_id == device_id)
-    )
-    await db_session.execute(delete(LiveLinkDevice).where(LiveLinkDevice.device_id == device_id))
-    await db_session.commit()
+    """A grey water sensor, its level on the high side from the start.
+    (topic, level key); gone afterwards."""
+    sensor = await _make_sensor(db_session, make_livelink_vehicle, "grey_water")
+    yield sensor.topic, sensor.key
+    await _remove_sensor(db_session, sensor.device_id)
 
 
 async def test_a_holding_tank_through_a_preset_ingest_notifies_twice_until_emptied(
@@ -579,3 +588,140 @@ async def test_a_holding_tank_through_a_preset_ingest_notifies_twice_until_empti
 
     assert [call.kwargs["band"] for call in send.await_args_list][2:] == ["high"]
     assert (await _row(db_session, key)).alert_state == "high"
+
+
+# ---------------------------------------------------------------------------
+# A contents flip while the send is out (R1-M2), through the real device PUT
+# ---------------------------------------------------------------------------
+
+
+@pytest_asyncio.fixture
+async def propane_sensor(
+    db_session: AsyncSession, make_livelink_vehicle
+) -> AsyncGenerator[_Sensor]:
+    """A propane sensor: Low 25, Critical 10. Gone afterwards."""
+    sensor = await _make_sensor(db_session, make_livelink_vehicle, "propane")
+    yield sensor
+    await _remove_sensor(db_session, sensor.device_id)
+
+
+async def _flip(client, headers, device_id: str, contents: str) -> None:
+    resp = await client.put(
+        f"/api/livelink/devices/{device_id}", json={"tank_contents": contents}, headers=headers
+    )
+    assert resp.status_code == 200, resp.text
+
+
+async def _lines(db: AsyncSession, key: str) -> tuple[float | None, ...]:
+    row = await _row(db, key)
+    return row.warning_min, row.critical_min, row.warning_max, row.critical_max
+
+
+async def _empties(db: AsyncSession, sensor: _Sensor, value: float = 20.0) -> None:
+    """The propane level drops past Low: a send goes out, decided on the supply's lines."""
+    await TelemetryService(db).check_thresholds(sensor.vin, sensor.key, value, once=True)
+    await db.commit()
+    await asyncio.sleep(0)  # the send starts
+
+
+async def test_a_flip_while_the_send_is_out_drops_its_result(
+    db_session: AsyncSession, propane_sensor: _Sensor, slow: _Slow, client, auth_headers
+):
+    """(a) The 'low' was decided on a propane tank's lines. Stored over a grey
+    tank's, it would sit there until the tank happened to cross back."""
+    await _empties(db_session, propane_sensor)
+    await _flip(client, auth_headers, propane_sensor.device_id, "grey_water")
+    slow.release.set()
+    await drain()
+
+    assert slow.calls == 1
+    assert await _outcome(db_session, propane_sensor.key) == (None, None, None)
+    assert await _lines(db_session, propane_sensor.key) == (None, None, 75.0, 90.0)
+
+
+async def test_a_flip_between_the_send_and_its_write_back_drops_it(
+    db_session: AsyncSession,
+    propane_sensor: _Sensor,
+    slow: _Slow,
+    client,
+    auth_headers,
+    monkeypatch,
+):
+    """(b) The send has left `_in_flight` by then, so only the hold can tell.
+    The flip commits before the UPDATE runs, while the job's own session holds
+    no write lock."""
+    write_back = livelink_alerts._write_back
+    flipped: list[bool] = []
+
+    async def _flip_first(db: AsyncSession, alert: ThresholdAlert) -> None:
+        flipped.append(alert.param_id not in livelink_alerts._in_flight)
+        await _flip(client, auth_headers, propane_sensor.device_id, "black_water")
+        await write_back(db, alert)
+
+    monkeypatch.setattr(livelink_alerts, "_write_back", _flip_first)
+
+    await _empties(db_session, propane_sensor)
+    slow.release.set()
+    await drain()
+
+    assert flipped == [True]
+    assert await _outcome(db_session, propane_sensor.key) == (None, None, None)
+
+
+async def test_a_flip_and_a_flip_back_still_drop_the_result(
+    db_session: AsyncSession, propane_sensor: _Sensor, slow: _Slow, client, auth_headers
+):
+    """(c) ABA: grey and back to propane puts the decision's very lines back,
+    so a check on the lines would let the result through. The hold is gone."""
+    await _empties(db_session, propane_sensor)
+    await _flip(client, auth_headers, propane_sensor.device_id, "grey_water")
+    await _flip(client, auth_headers, propane_sensor.device_id, "propane")
+    slow.release.set()
+    await drain()
+
+    assert await _lines(db_session, propane_sensor.key) == (25.0, 10.0, None, None)
+    assert await _outcome(db_session, propane_sensor.key) == (None, None, None)
+
+
+async def test_a_hold_committed_after_the_flip_loaded_the_row_is_still_cleared(
+    db_session: AsyncSession,
+    propane_sensor: _Sensor,
+    slow: _Slow,
+    client,
+    auth_headers,
+    monkeypatch,
+):
+    """F-1: the flip holds the device and the level's row as they were before
+    an ingest committed a new hold. Writing None over that loaded None writes
+    nothing and the hold would survive; the clear is an UPDATE instead."""
+    module = GenericMqttModule()
+    await module.refresh(db_session)
+    stage = livelink_service.stage_contents_change
+    ingested: list[bool] = []
+
+    async def _ingest_first(db: AsyncSession, *args: Any) -> bool:
+        loaded = (
+            await db.execute(
+                select(LiveLinkParameter).where(LiveLinkParameter.param_key == propane_sensor.key)
+            )
+        ).scalar_one()
+        assert loaded.alert_retry_at is None
+        async with AsyncSession(db_session.bind, expire_on_commit=False, autoflush=False) as other:
+            await ingest(module, MqttEnvelope(propane_sensor.topic, b"20"), other)
+            await other.commit()
+        await asyncio.sleep(0)  # the send starts
+        ingested.append(True)
+        return await stage(db, *args)
+
+    monkeypatch.setattr(livelink_service, "stage_contents_change", _ingest_first)
+    await _flip(client, auth_headers, propane_sensor.device_id, "grey_water")
+
+    assert ingested == [True]
+    assert slow.calls == 1
+    state, hold, _stamp = await _outcome(db_session, propane_sensor.key)
+    assert (state, hold) == (None, None)
+
+    slow.release.set()
+    await drain()
+
+    assert await _outcome(db_session, propane_sensor.key) == (None, None, None)

@@ -76,8 +76,14 @@ from app.services.livelink_service import LiveLinkService
 from app.services.livelink_sources.base import Capability
 from app.services.livelink_sources.generic_mqtt import GenericMqttModule
 from app.services.livelink_sources.presets import PRESETS
+from app.services.livelink_sources.presets.contents import (
+    ReadingLines,
+    effective_contents,
+    reading_lines,
+)
 from app.services.livelink_sources.presets.sensors import (
     create_sensor,
+    fill_key_lines,
     reading_of,
     reject_foreign_preset_key,
     rename_sensor_parameters,
@@ -293,6 +299,8 @@ async def _device_responses(
     whole feature exists to remove, one layer up from where it was removed.
 
     `online` is `device_is_online`, the integrations card's rule (G5b-58).
+    `tank_contents` is `effective_contents`, so a sensor stored with none
+    reads as what the server takes it to hold.
     """
     service = LiveLinkService(db)
     unreadable = await service.movement_unreadable_device_ids(devices)
@@ -303,6 +311,7 @@ async def _device_responses(
             update={
                 "movement_unreadable": d.device_id in unreadable,
                 "online": device_is_online(d, timeout, now),
+                "tank_contents": effective_contents(d, PRESETS.get(d.preset_key or "")),
             }
         )
         for d in devices
@@ -359,14 +368,18 @@ async def update_device(
     current_user: User | None = Depends(require_auth),
 ):
     """
-    Update a device (label, VIN link, enabled status).
+    Update a device (label, VIN link, enabled status, a sensor's tank contents).
 
     **Security:**
     - Owner of the device's CURRENT linked vehicle, and -- when relinking -- of
       the TARGET vehicle too (D-5 both-VIN check). Unlinked devices are admin-only.
+    - Tank contents are admin-only: a change between a supply and a holding
+      tank rewrites the level's alert lines, which only an admin may edit.
     """
     # Authorise against the current link first.
     device = await _get_device_for_owner_or_404(db, device_id, current_user)
+    if "tank_contents" in updates.model_fields_set and not acts_as_admin(current_user):
+        raise HTTPException(status_code=403, detail="Only an admin can change a tank's contents")
     # Read before `service.update_device`, which commits.
     old_label = device.label
 
@@ -601,14 +614,27 @@ _BOUNDED_PERCENT_CLASSES = frozenset({"percentage", "power_factor", "propane", "
 _ALERT_LINES = ("warning_min", "critical_min", "warning_max", "critical_max")
 
 
-def _check_alert_lines(param: LiveLinkParameter, lines: dict[str, float | None]) -> None:
+def _check_alert_lines(
+    param: LiveLinkParameter, lines: dict[str, float | None], fill: ReadingLines | None
+) -> None:
     """Refuse lines no value could sensibly cross. Raises 422.
 
-    A fill-like percentage's lines stay within 0 to 100. Each critical line
-    sits past its warning one: critical_min below warning_min, critical_max
-    above warning_max, taking whichever of each pair this update leaves
-    stored. NaN and infinity never get here: the schema refuses them.
+    A preset sensor's level (`fill`) only takes its kind's lines: Low and
+    Critical for a supply, High and Critical for a holding tank, so a form
+    loaded before a flip can't put a low line on a waste tank. Clearing one
+    is always fine. A fill-like percentage's lines stay within 0 to 100. Each
+    critical line sits past its warning one: critical_min below warning_min,
+    critical_max above warning_max, taking whichever of each pair this update
+    leaves stored. NaN and infinity never get here: the schema refuses them.
     """
+    if fill is not None:
+        offered = fill.offered_columns()
+        for name, line in lines.items():
+            if line is not None and name not in offered:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"This tank's level takes {' and '.join(offered)}, not {name}",
+                )
     if param.unit == "%" and param.param_class in _BOUNDED_PERCENT_CLASSES:
         for name, line in lines.items():
             if line is not None and not 0 <= line <= 100:
@@ -654,7 +680,9 @@ async def update_parameter(
     lines = {
         name: getattr(updates, name) for name in _ALERT_LINES if name in updates.model_fields_set
     }
-    _check_alert_lines(param, lines)
+    # A preset sensor's level takes only its contents' lines.
+    fill = await fill_key_lines(db, param_key) if lines else None
+    _check_alert_lines(param, lines, fill)
     if any(getattr(param, name) != line for name, line in lines.items()):
         # A send that's out was decided on the old lines: without its hold its
         # result lands nowhere, and the new lines aren't held back by it. An
@@ -1460,11 +1488,13 @@ async def get_device_readings(
             values[param_key] = (value, timestamp)
 
     preset = PRESETS.get(device.preset_key or "")
+    contents = effective_contents(device, preset)
     readings: list[DeviceReading] = []
     for key in param_keys:
         parameter = parameters.get(key)
         value, timestamp = values.get(key, (None, None))
         reading = reading_of(key, preset)
+        lines = reading_lines(preset, reading, contents) if preset and reading else None
         readings.append(
             DeviceReading(
                 param_key=key,
@@ -1477,7 +1507,9 @@ async def get_device_readings(
                 max_value=reading.max_value if reading else None,
                 warning_min=parameter.warning_min if parameter else None,
                 critical_min=parameter.critical_min if parameter else None,
-                alert_lines=list(reading.alert_lines) if reading else [],
+                warning_max=parameter.warning_max if parameter else None,
+                critical_max=parameter.critical_max if parameter else None,
+                alert_lines=list(lines.alert_lines) if lines else [],
             )
         )
 
@@ -1759,6 +1791,8 @@ async def list_presets(
                 )
                 for r in p.readings
             ],
+            contents=list(p.contents or ()),
+            default_contents=p.default_contents,
         )
         for p in PRESETS.values()
     ]
@@ -1797,10 +1831,15 @@ async def apply_preset(
         raise HTTPException(
             status_code=422, detail=f"A topic is required for: {', '.join(missing)}"
         )
+    # Omitted or null is the preset's default, so an old client keeps working.
+    if body.contents is not None and body.contents not in (preset.contents or ()):
+        raise HTTPException(
+            status_code=422, detail=f"A {preset.title} sensor can't hold {body.contents}"
+        )
 
     vin = await _resolve_new_device_vin(db, body.vin, current_user)
     try:
-        device = await create_sensor(db, preset, body.label, vin, body.topics)
+        device = await create_sensor(db, preset, body.label, vin, body.topics, body.contents)
         await db.commit()
     except IntegrityError:
         # Two applies at once read the same free index (or topic), and the

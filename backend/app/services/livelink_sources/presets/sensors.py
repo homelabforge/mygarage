@@ -20,7 +20,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from fastapi import HTTPException
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.livelink_device import LiveLinkDevice
@@ -34,6 +34,13 @@ from app.models.vehicle_telemetry import (
 from app.schemas.telemetry import LiveSensor, LiveSensorReading
 from app.services.livelink_integrations import device_is_online
 from app.services.livelink_sources.presets import PRESETS, Preset, PresetReading
+from app.services.livelink_sources.presets.contents import (
+    CONTENTS,
+    ReadingLines,
+    TankContents,
+    effective_contents,
+    reading_lines,
+)
 from app.services.telemetry_service import TelemetryService
 
 #: A long sensor name plus "rejected readings" can pass the column's width, and
@@ -159,12 +166,14 @@ async def create_sensor(
     label: str,
     vin: str | None,
     topics: dict[str, str],
+    contents: TankContents | None = None,
 ) -> LiveLinkDevice:
     """Create one sensor device and a topic map per chosen reading.
 
     Does not commit. `topics` is keyed by reading suffix and the caller has
     already checked it against the preset (required readings present, known
-    suffixes, exact and distinct topics).
+    suffixes, exact and distinct topics), as it has `contents` (one the preset
+    offers, or None). None is the preset's default.
 
     Raises 409 when a topic is already mapped by any device.
     """
@@ -184,6 +193,7 @@ async def create_sensor(
 
     # Device ids count as held, so this id cannot already exist.
     index = await next_sensor_index(db, preset)
+    held = contents or preset.default_contents
     device = LiveLinkDevice(
         device_id=preset.device_id(index),
         kind=preset.kind,
@@ -191,6 +201,7 @@ async def create_sensor(
         preset_key=preset.name,
         vin=vin,
         enabled=True,
+        tank_contents=held,
     )
     db.add(device)
 
@@ -220,9 +231,86 @@ async def create_sensor(
         # a sensor writes a row per message.
         param.storage_interval_seconds = preset.storage_interval_seconds
         param.display_name = reading_display_name(label, reading)
-        param.warning_min = reading.low
-        param.critical_min = reading.critical
+        lines = reading_lines(preset, reading, held)
+        param.warning_min = lines.warning_min
+        param.critical_min = lines.critical_min
+        param.warning_max = lines.warning_max
+        param.critical_max = lines.critical_max
     return device
+
+
+async def stage_contents_change(
+    db: AsyncSession, preset: Preset | None, device: LiveLinkDevice, new: TankContents
+) -> bool:
+    """Set what a sensor's tank holds. Returns whether its kind flipped.
+
+    From a supply to a holding tank or back, the level's four lines go to the
+    new contents' starting ones, and its band and retry hold are cleared: a
+    send still out was decided on the old lines, and with its hold gone its
+    result writes nothing (`livelink_alerts._write_back`). Propane to fresh
+    water, or grey to black, keeps the lines someone set.
+
+    Does not commit: the caller's one commit takes the device and the reset
+    together. Raises 422 for a device whose preset has no contents, or none
+    like `new`. The caller checks the admin rule.
+    """
+    if preset is None or not preset.contents:
+        raise HTTPException(status_code=422, detail="This device has no tank contents to set")
+    if new not in preset.contents:
+        offered = ", ".join(preset.contents)
+        raise HTTPException(
+            status_code=422, detail=f"A {preset.title} sensor's tank holds one of: {offered}"
+        )
+
+    old = effective_contents(device, preset)
+    device.tank_contents = new
+    if old is not None and CONTENTS[old].kind == CONTENTS[new].kind:
+        return False
+
+    index = preset.index_of_device(device.device_id)
+    fill = preset.reading(preset.fill_suffix) if preset.fill_suffix else None
+    if index is not None and fill is not None:
+        lines = reading_lines(preset, fill, new)
+        # An UPDATE, not attribute writes: an ingest may have committed a hold
+        # since anything here loaded the row, and None over a loaded None
+        # writes nothing (F-1). The lines go along so it's one statement.
+        await db.execute(
+            update(LiveLinkParameter)
+            .where(LiveLinkParameter.param_key == preset.key(index, fill.suffix))
+            .values(
+                warning_min=lines.warning_min,
+                critical_min=lines.critical_min,
+                warning_max=lines.warning_max,
+                critical_max=lines.critical_max,
+                alert_state=None,
+                alert_retry_at=None,
+            )
+        )
+    return True
+
+
+async def fill_key_lines(db: AsyncSession, param_key: str) -> ReadingLines | None:
+    """The lines a preset sensor's level takes under its tank's contents.
+
+    None for anything else, which is an ordinary parameter: a key no preset
+    shaped, a reading that isn't the fill, a sensor whose device row is gone
+    or wasn't made by the preset, or a preset with no contents (Fable F-9).
+    """
+    for preset in PRESETS.values():
+        parts = preset.split_key(param_key)
+        if parts is None or preset.fill_suffix is None or parts[1] != preset.fill_suffix:
+            continue
+        reading = preset.reading(parts[1])
+        device = (
+            await db.execute(
+                select(LiveLinkDevice).where(LiveLinkDevice.device_id == preset.device_id(parts[0]))
+            )
+        ).scalar_one_or_none()
+        if reading is None or device is None or device.preset_key != preset.name:
+            return None
+        contents = effective_contents(device, preset)
+        return reading_lines(preset, reading, contents) if contents else None
+    return None
 
 
 async def rename_sensor_parameters(
@@ -315,11 +403,21 @@ async def live_sensors(
                 preset_key=preset.name,
                 online=device_is_online(device, offline_timeout_minutes, now),
                 last_seen=device.last_seen,
-                fill_key=next((k for k in keys if suffix(k) == preset.fill_suffix), None),
+                fill_key=_key_of(preset, preset.fill_suffix, keys),
+                stale_key=_key_of(preset, preset.stale_suffix, keys),
+                tank_contents=effective_contents(device, preset),
                 readings=[_live_reading(key, reading_of(key, preset)) for key in keys],
             )
         )
     return cards
+
+
+def _key_of(preset: Preset, suffix: str | None, keys: list[str]) -> str | None:
+    """The first of `keys` that is this preset's `suffix` reading."""
+    # A hand-mapped key has no suffix, so a preset without one matches nothing.
+    if suffix is None:
+        return None
+    return next((k for k in keys if (parts := preset.split_key(k)) and parts[1] == suffix), None)
 
 
 def _live_reading(param_key: str, reading: PresetReading | None) -> LiveSensorReading:

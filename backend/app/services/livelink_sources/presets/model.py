@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:
+    from app.services.livelink_sources.presets.contents import TankContents
 
 #: How the Live tab and the settings drawer show a reading's value.
 #: `value` goes through the unit adapter; `boolean` reads Yes or No; `count` is
@@ -12,8 +15,9 @@ from typing import Literal
 ReadingFormat = Literal["value", "boolean", "count", "of_max"]
 
 #: An alert line Settings can offer on a reading: `low` is `warning_min`,
-#: `critical` is `critical_min`.
-AlertLine = Literal["low", "critical"]
+#: `critical` is `critical_min` below it, `high` is `warning_max`, and
+#: `critical_high` is `critical_max` above it.
+AlertLine = Literal["low", "critical", "high", "critical_high"]
 
 
 @dataclass(frozen=True)
@@ -37,19 +41,11 @@ class PresetReading:
     max_value: int | None = None
     #: The alert lines a new sensor starts with, which its owner can move or
     #: switch off in Settings: below `low` warns, below `critical` is urgent.
-    #: None means the reading offers no such line.
+    #: None means the reading offers no such line. Not the fill's when its
+    #: preset has contents: those come from the contents
+    #: (`contents.reading_lines`, which every reader goes through).
     low: float | None = None
     critical: float | None = None
-
-    @property
-    def alert_lines(self) -> tuple[AlertLine, ...]:
-        """The lines Settings offers for this reading, in the order it shows them."""
-        offered: list[AlertLine] = []
-        if self.low is not None:
-            offered.append("low")
-        if self.critical is not None:
-            offered.append("critical")
-        return tuple(offered)
 
 
 @dataclass(frozen=True)
@@ -66,6 +62,21 @@ class Preset:
     storage_interval_seconds: int
     #: The reading the Live tab draws as the tank's fill, if the preset has one.
     fill_suffix: str | None = None
+    #: What a sensor's tank may hold, if it says (`contents.py`). None for a
+    #: preset whose sensors have no such setting.
+    contents: tuple[TankContents, ...] | None = None
+    #: What a new sensor holds, and what a NULL reads as. Set with `contents`.
+    default_contents: TankContents | None = None
+    #: The reading whose newer non-zero value says the fill hasn't been
+    #: measured since, if the preset has one.
+    stale_suffix: str | None = None
+
+    def __post_init__(self) -> None:
+        """Contents and their default come together, the default among them."""
+        if (self.contents is None) != (self.default_contents is None):
+            raise ValueError(f"{self.name}: contents and default_contents are set together")
+        if self.contents is not None and self.default_contents not in self.contents:
+            raise ValueError(f"{self.name}: default_contents isn't one of its contents")
 
     def key(self, index: int, suffix: str) -> str:
         """Sensor `index`'s parameter key for one reading."""

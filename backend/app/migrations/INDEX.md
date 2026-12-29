@@ -190,3 +190,4 @@ migrations must swallow their own operational errors.
 | `178_add_tank_ethanol` | **FATAL**: Add fuel_records.tank_ethanol_pct: the tank's ethanol blend after a fill-up. |
 | `179_add_fuel_record_lines` | **FATAL**: Add fuel_record_lines: two or three fuels on one fill-up, for flex fuel vehicles (#344). |
 | `180_livelink_critical_max` | **FATAL**: Add an urgent high alert line to ``livelink_parameters``, and room for its band. |
+| `181_livelink_tank_contents` | **FATAL**: Add ``livelink_devices.tank_contents``: what a tank sensor's tank holds. |

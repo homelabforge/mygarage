@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from app.schemas.livelink import DeviceStatusType, LenientECUStatus
+from app.schemas.livelink import DeviceStatusType, LenientECUStatus, LenientTankContents
 
 # =============================================================================
 # Latest Value Schemas (for live dashboard)
@@ -77,6 +77,20 @@ class LiveSensor(BaseModel):
     last_seen: datetime | None = None
     fill_key: str | None = Field(
         default=None, description="The reading drawn as the tank's fill (its level), when mapped"
+    )
+    stale_key: str | None = Field(
+        default=None,
+        description=(
+            "The reading whose newer non-zero value says the fill hasn't been "
+            "measured since (rejected readings), when mapped"
+        ),
+    )
+    tank_contents: LenientTankContents = Field(
+        default=None,
+        description=(
+            "What the tank holds, which picks its picture and its level's alert "
+            "lines. A sensor stored with none reads as its preset's default."
+        ),
     )
     readings: list[LiveSensorReading] = Field(
         default_factory=list,
