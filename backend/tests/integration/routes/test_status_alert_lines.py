@@ -11,6 +11,7 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import delete
 
+from app.constants.livelink_vocab import LINE_COLUMN
 from app.utils.datetime_utils import utc_now
 
 _PREFIX = "ALERTLINE_"
@@ -38,17 +39,20 @@ async def _clean(db_session):
 
 
 async def _values(client, auth_headers, db_session, vin, rows) -> dict[str, dict]:
-    """Seed (key, value, warning_min, critical_min) rows; return latest_values by key."""
+    """Seed (key, value, *lines) rows; return latest_values by key.
+
+    The lines run warning_min, critical_min, warning_max, critical_max, and
+    any left off the end are unset.
+    """
     from app.models.livelink_parameter import LiveLinkParameter
     from app.models.vehicle_telemetry import VehicleTelemetryLatest
 
     at = utc_now() - timedelta(minutes=1)
-    for key, value, low, critical in rows:
+    for key, value, *lines in rows:
         db_session.add(
             LiveLinkParameter(
                 param_key=f"{_PREFIX}{key}",
-                warning_min=low,
-                critical_min=critical,
+                **dict(zip(LINE_COLUMN.values(), lines, strict=False)),
                 show_on_dashboard=True,
                 archive_only=False,
             )
@@ -121,28 +125,17 @@ async def test_a_value_past_critical_max_is_critical_high(
     client, auth_headers, db_session, test_vehicle
 ):
     """A holding tank nearly full is past its red line, and says where both lines are."""
-    from app.models.livelink_parameter import LiveLinkParameter
-    from app.models.vehicle_telemetry import VehicleTelemetryLatest
-
-    vin = test_vehicle["vin"]
-    at = utc_now() - timedelta(minutes=1)
-    for key, value in (("GREY_FULL", 95.0), ("GREY_HIGH", 80.0), ("GREY_OK", 40.0)):
-        db_session.add(
-            LiveLinkParameter(
-                param_key=f"{_PREFIX}{key}",
-                unit="%",
-                warning_max=75.0,
-                critical_max=90.0,
-                show_on_dashboard=True,
-                archive_only=False,
-            )
-        )
-        db_session.add(
-            VehicleTelemetryLatest(vin=vin, param_key=f"{_PREFIX}{key}", value=value, timestamp=at)
-        )
-    await db_session.commit()
-
-    values = await _status(client, auth_headers, vin)
+    values = await _values(
+        client,
+        auth_headers,
+        db_session,
+        test_vehicle["vin"],
+        [
+            ("GREY_FULL", 95.0, None, None, 75.0, 90.0),
+            ("GREY_HIGH", 80.0, None, None, 75.0, 90.0),
+            ("GREY_OK", 40.0, None, None, 75.0, 90.0),
+        ],
+    )
 
     shown = {
         key: (v["alert_band"], v["in_warning"], v["warning_max"], v["critical_max"])

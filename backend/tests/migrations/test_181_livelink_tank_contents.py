@@ -8,14 +8,11 @@ NULL, so a rerun never undoes a sensor someone has since switched to grey water
 
 from __future__ import annotations
 
-import importlib
-from pathlib import Path
-
 import pytest
-from sqlalchemy import Connection, Engine, MetaData, inspect, text
+from sqlalchemy import Connection, Engine, inspect, text
 from sqlalchemy.engine.interfaces import ReflectedColumn
 
-from tests.migrations._loader import load_migration
+from tests.migrations._loader import load_migration, metadata
 
 pytestmark = pytest.mark.migrations
 
@@ -34,18 +31,6 @@ _ROWS = (
 
 def _load():
     return load_migration(_NAME)
-
-
-def _metadata() -> MetaData:
-    """Every model registered, so create_all builds the whole schema the FKs need."""
-    import app.models as models_pkg
-
-    for py in sorted(Path(models_pkg.__file__).parent.glob("*.py")):
-        if py.stem != "__init__":
-            importlib.import_module(f"app.models.{py.stem}")
-    from app.database import Base
-
-    return Base.metadata
 
 
 def _make_180_table(engine: Engine) -> None:
@@ -150,7 +135,7 @@ def test_181_on_a_fresh_create_all_schema_is_a_no_op(
     engine_for_migration: tuple[str, Engine, str],
 ) -> None:
     _dialect, engine, _url = engine_for_migration
-    _metadata().create_all(engine)
+    metadata().create_all(engine)
     before = _columns(engine)
     assert "tank_contents" in before
 
@@ -170,7 +155,7 @@ def test_create_all_matches_the_migration(engine_for_migration: tuple[str, Engin
     with engine.begin() as conn:
         conn.execute(text(f"DROP TABLE {_TABLE}"))
     # Its FK to vehicles needs the rest of the schema; only this table is compared.
-    _metadata().create_all(engine)
+    metadata().create_all(engine)
     built = _columns(engine)["tank_contents"]
 
     assert str(migrated["type"]).upper() == str(built["type"]).upper()

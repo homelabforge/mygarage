@@ -60,16 +60,22 @@ async def _put(client, headers, key, body):
     return await client.put(f"/api/livelink/parameters/{key}", json=body, headers=headers)
 
 
-async def _lines(db_session, key) -> tuple[float | None, float | None, float | None]:
+async def _row(db_session, key):
+    """The parameter as stored now: its four lines and its hold."""
     from app.models.livelink_parameter import LiveLinkParameter
 
     db_session.expire_all()
-    param = (
+    return (
         await db_session.execute(
             select(LiveLinkParameter).where(LiveLinkParameter.param_key == key)
         )
     ).scalar_one()
-    return param.warning_min, param.critical_min, param.warning_max
+
+
+async def _lines(db_session, key) -> tuple[float | None, ...]:
+    """(warning_min, critical_min, warning_max, critical_max) as stored."""
+    param = await _row(db_session, key)
+    return param.warning_min, param.critical_min, param.warning_max, param.critical_max
 
 
 @pytest.mark.integration
@@ -79,7 +85,7 @@ async def test_sets_both_lines(client, auth_headers, db_session):
 
     assert resp.status_code == 200
     assert (resp.json()["warning_min"], resp.json()["critical_min"]) == (30.0, 12.0)
-    assert await _lines(db_session, PCT) == (30.0, 12.0, None)
+    assert await _lines(db_session, PCT) == (30.0, 12.0, None, None)
 
 
 @pytest.mark.integration
@@ -88,7 +94,7 @@ async def test_null_switches_a_line_off(client, auth_headers, db_session):
     resp = await _put(client, auth_headers, PCT, {"critical_min": None})
 
     assert resp.status_code == 200
-    assert await _lines(db_session, PCT) == (25.0, None, None)
+    assert await _lines(db_session, PCT) == (25.0, None, None, None)
 
 
 @pytest.mark.integration
@@ -97,7 +103,7 @@ async def test_an_omitted_line_is_left_alone(client, auth_headers, db_session):
     resp = await _put(client, auth_headers, PCT, {"show_on_dashboard": False})
 
     assert resp.status_code == 200
-    assert await _lines(db_session, PCT) == (25.0, 10.0, None)
+    assert await _lines(db_session, PCT) == (25.0, 10.0, None, None)
 
 
 @pytest.mark.integration
@@ -117,7 +123,7 @@ async def test_critical_must_sit_below_low(client, auth_headers, db_session, bod
     resp = await _put(client, auth_headers, PCT, body)
 
     assert resp.status_code == 422
-    assert await _lines(db_session, PCT) == (25.0, 10.0, None)
+    assert await _lines(db_session, PCT) == (25.0, 10.0, None, None)
 
 
 @pytest.mark.integration
@@ -126,7 +132,7 @@ async def test_clearing_low_frees_critical(client, auth_headers, db_session):
     resp = await _put(client, auth_headers, PCT, {"warning_min": None, "critical_min": 40})
 
     assert resp.status_code == 200
-    assert await _lines(db_session, PCT) == (None, 40.0, None)
+    assert await _lines(db_session, PCT) == (None, 40.0, None, None)
 
 
 @pytest.mark.integration
@@ -145,7 +151,7 @@ async def test_a_percent_reading_stays_within_0_to_100(client, auth_headers, db_
     resp = await _put(client, auth_headers, PCT, body)
 
     assert resp.status_code == 422
-    assert await _lines(db_session, PCT) == (25.0, 10.0, None)
+    assert await _lines(db_session, PCT) == (25.0, 10.0, None, None)
 
 
 @pytest.mark.integration
@@ -154,7 +160,7 @@ async def test_the_ends_of_the_percent_scale_are_allowed(client, auth_headers, d
     resp = await _put(client, auth_headers, PCT, {"warning_min": 100, "critical_min": 0})
 
     assert resp.status_code == 200
-    assert await _lines(db_session, PCT) == (100.0, 0.0, None)
+    assert await _lines(db_session, PCT) == (100.0, 0.0, None, None)
 
 
 @pytest.mark.integration
@@ -169,7 +175,7 @@ async def test_a_percent_that_is_not_a_fill_level_can_leave_0_to_100(
     resp = await _put(client, auth_headers, VE, {"warning_min": -5, "warning_max": 120})
 
     assert resp.status_code == 200, resp.text
-    assert await _lines(db_session, VE) == (-5.0, None, 120.0)
+    assert await _lines(db_session, VE) == (-5.0, None, 120.0, None)
 
 
 @pytest.mark.integration
@@ -188,7 +194,7 @@ async def test_every_fill_like_class_keeps_the_bound(client, auth_headers, db_se
     resp = await _put(client, auth_headers, VE, {"warning_max": 120})
 
     assert resp.status_code == 422, resp.text
-    assert await _lines(db_session, VE) == (None, None, None)
+    assert await _lines(db_session, VE) == (None, None, None, None)
 
 
 @pytest.mark.integration
@@ -198,7 +204,7 @@ async def test_other_units_are_not_held_to_percent(client, auth_headers, db_sess
     resp = await _put(client, auth_headers, TEMP, {"warning_min": -40, "warning_max": 120})
 
     assert resp.status_code == 200
-    assert await _lines(db_session, TEMP) == (-40.0, None, 120.0)
+    assert await _lines(db_session, TEMP) == (-40.0, None, 120.0, None)
 
 
 @pytest.mark.integration
@@ -214,7 +220,7 @@ async def test_a_line_must_be_a_number(client, auth_headers, db_session, field):
 
     assert resp.status_code == 422
     assert resp.json()["details"][0]["input"] == "nan"
-    lines = (*await _lines(db_session, TEMP), *await _high_lines(db_session, TEMP))
+    lines = await _lines(db_session, TEMP)
     assert not any(line is not None and math.isnan(line) for line in lines)
 
 
@@ -229,19 +235,7 @@ async def test_critical_max_must_be_finite(client, auth_headers, db_session):
     )
 
     assert resp.status_code == 422
-    assert await _high_lines(db_session, TEMP) == (None, None)
-
-
-async def _high_lines(db_session, key) -> tuple[float | None, float | None]:
-    from app.models.livelink_parameter import LiveLinkParameter
-
-    db_session.expire_all()
-    param = (
-        await db_session.execute(
-            select(LiveLinkParameter).where(LiveLinkParameter.param_key == key)
-        )
-    ).scalar_one()
-    return param.warning_max, param.critical_max
+    assert await _lines(db_session, TEMP) == (None, None, None, None)
 
 
 @pytest_asyncio.fixture
@@ -271,7 +265,7 @@ async def test_sets_both_high_lines(client, auth_headers, db_session):
 
     assert resp.status_code == 200, resp.text
     assert (resp.json()["warning_max"], resp.json()["critical_max"]) == (70.0, 85.0)
-    assert await _high_lines(db_session, GREY) == (70.0, 85.0)
+    assert await _lines(db_session, GREY) == (None, None, 70.0, 85.0)
 
 
 @pytest.mark.integration
@@ -292,7 +286,7 @@ async def test_critical_max_must_sit_above_high(client, auth_headers, db_session
     resp = await _put(client, auth_headers, GREY, body)
 
     assert resp.status_code == 422
-    assert await _high_lines(db_session, GREY) == (75.0, 90.0)
+    assert await _lines(db_session, GREY) == (None, None, 75.0, 90.0)
 
 
 @pytest.mark.integration
@@ -302,7 +296,7 @@ async def test_clearing_high_frees_critical_max(client, auth_headers, db_session
     resp = await _put(client, auth_headers, GREY, {"warning_max": None, "critical_max": 50})
 
     assert resp.status_code == 200, resp.text
-    assert await _high_lines(db_session, GREY) == (None, 50.0)
+    assert await _lines(db_session, GREY) == (None, None, None, 50.0)
 
 
 @pytest.mark.integration
@@ -311,33 +305,17 @@ async def test_the_ends_of_the_scale_hold_a_critical_max(client, auth_headers, d
     resp = await _put(client, auth_headers, PCT, {"critical_max": 100})
 
     assert resp.status_code == 200, resp.text
-    assert await _high_lines(db_session, PCT) == (None, 100.0)
+    assert await _lines(db_session, PCT) == (25.0, 10.0, None, 100.0)
 
 
 async def _hold(db_session, key):
     """Put a retry hold on the row, as a send still out leaves it."""
-    from app.models.livelink_parameter import LiveLinkParameter
     from app.utils.datetime_utils import utc_now
 
-    param = (
-        await db_session.execute(
-            select(LiveLinkParameter).where(LiveLinkParameter.param_key == key)
-        )
-    ).scalar_one()
+    param = await _row(db_session, key)
     param.alert_retry_at = utc_now() + timedelta(minutes=30)
     await db_session.commit()
     return param.alert_retry_at
-
-
-async def _retry_at(db_session, key):
-    from app.models.livelink_parameter import LiveLinkParameter
-
-    db_session.expire_all()
-    return (
-        await db_session.execute(
-            select(LiveLinkParameter.alert_retry_at).where(LiveLinkParameter.param_key == key)
-        )
-    ).scalar_one()
 
 
 @pytest.mark.integration
@@ -354,7 +332,7 @@ async def test_a_changed_line_clears_the_retry_hold(client, auth_headers, db_ses
     resp = await _put(client, auth_headers, PCT, body)
 
     assert resp.status_code == 200, resp.text
-    assert await _retry_at(db_session, PCT) is None
+    assert (await _row(db_session, PCT)).alert_retry_at is None
 
 
 @pytest.mark.integration
@@ -371,4 +349,4 @@ async def test_resending_the_same_lines_keeps_the_hold(client, auth_headers, db_
     resp = await _put(client, auth_headers, PCT, body)
 
     assert resp.status_code == 200, resp.text
-    assert await _retry_at(db_session, PCT) == held
+    assert (await _row(db_session, PCT)).alert_retry_at == held

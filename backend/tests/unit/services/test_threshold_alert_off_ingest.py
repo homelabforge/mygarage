@@ -18,8 +18,9 @@ from __future__ import annotations
 
 import asyncio
 import itertools
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -90,11 +91,15 @@ def _frame(device_id: str, value: float = 120.0) -> MqttEnvelope:
     return MqttEnvelope(f"wican/{device_id}/can/rx", f'{{"{KEY}": {value}}}'.encode())
 
 
-async def _param(db: AsyncSession) -> LiveLinkParameter:
+async def _row(db: AsyncSession, key: str) -> LiveLinkParameter:
     db.expire_all()
     return (
-        await db.execute(select(LiveLinkParameter).where(LiveLinkParameter.param_key == KEY))
+        await db.execute(select(LiveLinkParameter).where(LiveLinkParameter.param_key == key))
     ).scalar_one()
+
+
+async def _param(db: AsyncSession) -> LiveLinkParameter:
+    return await _row(db, KEY)
 
 
 class _Slow:
@@ -256,8 +261,9 @@ async def _tank_state(db: AsyncSession) -> str | None:
     ).scalar_one()
 
 
-async def _level(db: AsyncSession, vin: str, value: float) -> None:
-    await TelemetryService(db).check_thresholds(vin, TANK, value, once=True)
+async def _level(db: AsyncSession, vin: str, value: float, key: str = TANK) -> None:
+    """The level reads `value`: past a line, a send goes out, decided on the lines it has now."""
+    await TelemetryService(db).check_thresholds(vin, key, value, once=True)
     await db.commit()
     await asyncio.sleep(0)  # the send starts
 
@@ -310,7 +316,8 @@ async def test_jitter_while_the_send_is_out_keeps_the_band(
 
 
 # ---------------------------------------------------------------------------
-# A line change while the send is out (R1-M2)
+# A line change while the send is out (R1-M2). The cases a contents flip
+# shares are further down, run both ways.
 # ---------------------------------------------------------------------------
 
 
@@ -319,81 +326,10 @@ async def _put(client, headers, key: str, body: dict[str, object]) -> None:
     assert resp.status_code == 200, resp.text
 
 
-async def _row(db: AsyncSession, key: str) -> LiveLinkParameter:
-    db.expire_all()
-    return (
-        await db.execute(select(LiveLinkParameter).where(LiveLinkParameter.param_key == key))
-    ).scalar_one()
-
-
 async def _outcome(db: AsyncSession, key: str = TANK) -> tuple[object, ...]:
     """(alert_state, alert_retry_at, warning_last_notified_at) as stored."""
     row = await _row(db, key)
     return row.alert_state, row.alert_retry_at, row.warning_last_notified_at
-
-
-@pytest.mark.usefixtures("tank")
-async def test_a_line_change_while_the_send_is_out_drops_its_result(
-    db_session: AsyncSession, make_livelink_vehicle, slow: _Slow, client, auth_headers
-):
-    """The send was decided on the old lines, so its band and stamp don't
-    land. Red on main: it stored 'low' and stamped the cooldown."""
-    vin, _device = await make_livelink_vehicle("b61", str(next(_SEQ)))
-    await db_session.commit()
-
-    await _level(db_session, vin, 20.0)
-    await _put(client, auth_headers, TANK, {"warning_min": 30})
-    slow.release.set()
-    await drain()
-
-    assert slow.calls == 1
-    assert await _outcome(db_session) == (None, None, None)
-
-
-@pytest.mark.usefixtures("tank")
-async def test_a_line_change_between_the_send_and_its_write_back_drops_it(
-    db_session: AsyncSession, make_livelink_vehicle, slow: _Slow, client, auth_headers, monkeypatch
-):
-    """By then the send has left `_in_flight`, so nothing in memory can tell:
-    only the hold can. The change commits before the UPDATE runs, while the
-    job's own session holds no write lock."""
-    vin, _device = await make_livelink_vehicle("b61", str(next(_SEQ)))
-    await db_session.commit()
-    write_back = livelink_alerts._write_back
-    changed: list[bool] = []
-
-    async def _change_first(db: AsyncSession, alert: ThresholdAlert) -> None:
-        changed.append(alert.param_id not in livelink_alerts._in_flight)
-        await _put(client, auth_headers, TANK, {"warning_min": 30})
-        await write_back(db, alert)
-
-    monkeypatch.setattr(livelink_alerts, "_write_back", _change_first)
-
-    await _level(db_session, vin, 20.0)
-    slow.release.set()
-    await drain()
-
-    assert changed == [True]
-    assert await _outcome(db_session) == (None, None, None)
-
-
-@pytest.mark.usefixtures("tank")
-async def test_a_line_changed_and_changed_back_still_drops_the_result(
-    db_session: AsyncSession, make_livelink_vehicle, slow: _Slow, client, auth_headers
-):
-    """ABA: the lines end up as they were at the decision, so a check on the
-    lines would let the result through. The hold it was decided with is gone."""
-    vin, _device = await make_livelink_vehicle("b61", str(next(_SEQ)))
-    await db_session.commit()
-
-    await _level(db_session, vin, 20.0)
-    await _put(client, auth_headers, TANK, {"warning_min": 30})
-    await _put(client, auth_headers, TANK, {"warning_min": 25})
-    slow.release.set()
-    await drain()
-
-    assert (await _row(db_session, TANK)).warning_min == 25.0
-    assert await _outcome(db_session) == (None, None, None)
 
 
 @pytest.mark.usefixtures("tank")
@@ -470,7 +406,7 @@ async def test_with_nothing_changed_the_write_back_still_lands(
     db_session: AsyncSession, make_livelink_vehicle, slow: _Slow
 ):
     """Regression guard: the band stored and the hold cleared, as before the
-    guard. Paired with the line-change tests above, which fail on main."""
+    guard. Paired with the line-change tests, which fail on main."""
     vin, _device = await make_livelink_vehicle("b61", str(next(_SEQ)))
     await db_session.commit()
 
@@ -488,7 +424,7 @@ async def test_a_parameter_deleted_while_the_send_is_out_writes_nothing(
     db_session: AsyncSession, make_livelink_vehicle, slow: _Slow, caplog_only, caplog
 ) -> None:
     """Regression guard: the UPDATE matches no row, and the job doesn't fail.
-    Paired with the line-change tests above, which fail on main."""
+    Paired with the line-change tests, which fail on main."""
     vin, _device = await make_livelink_vehicle("b61", str(next(_SEQ)))
     await db_session.commit()
 
@@ -548,23 +484,20 @@ async def _remove_sensor(db: AsyncSession, device_id: str) -> None:
 
 
 @pytest_asyncio.fixture
-async def grey_sensor(
-    db_session: AsyncSession, make_livelink_vehicle
-) -> AsyncGenerator[tuple[str, str]]:
-    """A grey water sensor, its level on the high side from the start.
-    (topic, level key); gone afterwards."""
+async def grey_sensor(db_session: AsyncSession, make_livelink_vehicle) -> AsyncGenerator[_Sensor]:
+    """A grey water sensor, its level on the high side from the start. Gone afterwards."""
     sensor = await _make_sensor(db_session, make_livelink_vehicle, "grey_water")
-    yield sensor.topic, sensor.key
+    yield sensor
     await _remove_sensor(db_session, sensor.device_id)
 
 
 async def test_a_holding_tank_through_a_preset_ingest_notifies_twice_until_emptied(
-    db_session: AsyncSession, grey_sensor: tuple[str, str], monkeypatch
+    db_session: AsyncSession, grey_sensor: _Sensor, monkeypatch
 ):
     """High, critical high, back under critical, then emptied: two sends, and
     the next fill sends again. Each reading is ingested, committed and sent
     after the commit, and the parameter is read back from the database."""
-    topic, key = grey_sensor
+    topic, key = grey_sensor.topic, grey_sensor.key
     send = AsyncMock(return_value={"ntfy": True})
     monkeypatch.setattr(SEND, send)
     module = GenericMqttModule()
@@ -591,7 +524,8 @@ async def test_a_holding_tank_through_a_preset_ingest_notifies_twice_until_empti
 
 
 # ---------------------------------------------------------------------------
-# A contents flip while the send is out (R1-M2), through the real device PUT
+# A line change or a contents flip while the send is out (R1-M2), each
+# through its real PUT
 # ---------------------------------------------------------------------------
 
 
@@ -617,70 +551,106 @@ async def _lines(db: AsyncSession, key: str) -> tuple[float | None, ...]:
     return row.warning_min, row.critical_min, row.warning_max, row.critical_max
 
 
-async def _empties(db: AsyncSession, sensor: _Sensor, value: float = 20.0) -> None:
-    """The propane level drops past Low: a send goes out, decided on the supply's lines."""
-    await TelemetryService(db).check_thresholds(sensor.vin, sensor.key, value, once=True)
-    await db.commit()
-    await asyncio.sleep(0)  # the send starts
+@dataclass(frozen=True)
+class _Change:
+    """An edit that moves a level's lines while its send is out, and its undo."""
+
+    vin: str
+    #: The level's parameter key.
+    key: str
+    make: Callable[[], Awaitable[None]]
+    #: Puts the decision's very lines back.
+    undo: Callable[[], Awaitable[None]]
+    #: The level's four lines after `make`, and after `undo`.
+    made: tuple[float | None, ...]
+    undone: tuple[float | None, ...]
 
 
-async def test_a_flip_while_the_send_is_out_drops_its_result(
-    db_session: AsyncSession, propane_sensor: _Sensor, slow: _Slow, client, auth_headers
+@pytest_asyncio.fixture(params=["line", "flip"])
+async def change(
+    request, tank: None, db_session: AsyncSession, make_livelink_vehicle, client, auth_headers
+) -> AsyncGenerator[_Change]:
+    """A line PUT on a plain level (Low 25), or a propane sensor (Low 25,
+    Critical 10) flipped to grey water and back. The flip's sensor is gone
+    afterwards."""
+    if request.param == "line":
+        vin, _device = await make_livelink_vehicle("b61", str(next(_SEQ)))
+        await db_session.commit()
+        yield _Change(
+            vin,
+            TANK,
+            make=partial(_put, client, auth_headers, TANK, {"warning_min": 30}),
+            undo=partial(_put, client, auth_headers, TANK, {"warning_min": 25}),
+            made=(30.0, None, None, None),
+            undone=(25.0, None, None, None),
+        )
+        return
+    sensor = await _make_sensor(db_session, make_livelink_vehicle, "propane")
+    yield _Change(
+        sensor.vin,
+        sensor.key,
+        make=partial(_flip, client, auth_headers, sensor.device_id, "grey_water"),
+        undo=partial(_flip, client, auth_headers, sensor.device_id, "propane"),
+        made=(None, None, 75.0, 90.0),
+        undone=(25.0, 10.0, None, None),
+    )
+    await _remove_sensor(db_session, sensor.device_id)
+
+
+async def test_a_change_while_the_send_is_out_drops_its_result(
+    db_session: AsyncSession, change: _Change, slow: _Slow
 ):
-    """(a) The 'low' was decided on a propane tank's lines. Stored over a grey
-    tank's, it would sit there until the tank happened to cross back."""
-    await _empties(db_session, propane_sensor)
-    await _flip(client, auth_headers, propane_sensor.device_id, "grey_water")
+    """(a) The send was decided on the old lines, so its band and stamp don't
+    land. A 'low' decided on a propane tank's lines, stored over a grey
+    tank's, would sit there until the tank happened to cross back. Red on main
+    for the line PUT: it stored 'low' and stamped the cooldown."""
+    await _level(db_session, change.vin, 20.0, key=change.key)
+    await change.make()
     slow.release.set()
     await drain()
 
     assert slow.calls == 1
-    assert await _outcome(db_session, propane_sensor.key) == (None, None, None)
-    assert await _lines(db_session, propane_sensor.key) == (None, None, 75.0, 90.0)
+    assert await _outcome(db_session, change.key) == (None, None, None)
+    assert await _lines(db_session, change.key) == change.made
 
 
-async def test_a_flip_between_the_send_and_its_write_back_drops_it(
-    db_session: AsyncSession,
-    propane_sensor: _Sensor,
-    slow: _Slow,
-    client,
-    auth_headers,
-    monkeypatch,
+async def test_a_change_between_the_send_and_its_write_back_drops_it(
+    db_session: AsyncSession, change: _Change, slow: _Slow, monkeypatch
 ):
-    """(b) The send has left `_in_flight` by then, so only the hold can tell.
-    The flip commits before the UPDATE runs, while the job's own session holds
-    no write lock."""
+    """(b) By then the send has left `_in_flight`, so nothing in memory can
+    tell: only the hold can. The change commits before the UPDATE runs, while
+    the job's own session holds no write lock."""
     write_back = livelink_alerts._write_back
-    flipped: list[bool] = []
+    changed: list[bool] = []
 
-    async def _flip_first(db: AsyncSession, alert: ThresholdAlert) -> None:
-        flipped.append(alert.param_id not in livelink_alerts._in_flight)
-        await _flip(client, auth_headers, propane_sensor.device_id, "black_water")
+    async def _change_first(db: AsyncSession, alert: ThresholdAlert) -> None:
+        changed.append(alert.param_id not in livelink_alerts._in_flight)
+        await change.make()
         await write_back(db, alert)
 
-    monkeypatch.setattr(livelink_alerts, "_write_back", _flip_first)
+    monkeypatch.setattr(livelink_alerts, "_write_back", _change_first)
 
-    await _empties(db_session, propane_sensor)
+    await _level(db_session, change.vin, 20.0, key=change.key)
     slow.release.set()
     await drain()
 
-    assert flipped == [True]
-    assert await _outcome(db_session, propane_sensor.key) == (None, None, None)
+    assert changed == [True]
+    assert await _outcome(db_session, change.key) == (None, None, None)
 
 
-async def test_a_flip_and_a_flip_back_still_drop_the_result(
-    db_session: AsyncSession, propane_sensor: _Sensor, slow: _Slow, client, auth_headers
+async def test_a_change_and_its_undo_still_drop_the_result(
+    db_session: AsyncSession, change: _Change, slow: _Slow
 ):
-    """(c) ABA: grey and back to propane puts the decision's very lines back,
-    so a check on the lines would let the result through. The hold is gone."""
-    await _empties(db_session, propane_sensor)
-    await _flip(client, auth_headers, propane_sensor.device_id, "grey_water")
-    await _flip(client, auth_headers, propane_sensor.device_id, "propane")
+    """(c) ABA: the undo puts the decision's very lines back, so a check on the
+    lines would let the result through. The hold it was decided with is gone."""
+    await _level(db_session, change.vin, 20.0, key=change.key)
+    await change.make()
+    await change.undo()
     slow.release.set()
     await drain()
 
-    assert await _lines(db_session, propane_sensor.key) == (25.0, 10.0, None, None)
-    assert await _outcome(db_session, propane_sensor.key) == (None, None, None)
+    assert await _lines(db_session, change.key) == change.undone
+    assert await _outcome(db_session, change.key) == (None, None, None)
 
 
 async def test_a_hold_committed_after_the_flip_loaded_the_row_is_still_cleared(

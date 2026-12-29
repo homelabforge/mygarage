@@ -9,15 +9,12 @@ Parameterised over SQLite and PostgreSQL via `engine_for_migration`.
 
 from __future__ import annotations
 
-import importlib
-from pathlib import Path
-
 import pytest
-from sqlalchemy import Engine, MetaData, String, inspect, text
+from sqlalchemy import Engine, String, inspect, text
 from sqlalchemy.engine.interfaces import ReflectedColumn
 from sqlalchemy.exc import DBAPIError
 
-from tests.migrations._loader import load_migration
+from tests.migrations._loader import load_migration, metadata
 
 pytestmark = pytest.mark.migrations
 
@@ -35,18 +32,6 @@ _ROWS = (
 
 def _load():
     return load_migration(_NAME)
-
-
-def _metadata() -> MetaData:
-    """Every model registered, so create_all builds the whole schema the FKs need."""
-    import app.models as models_pkg
-
-    for py in sorted(Path(models_pkg.__file__).parent.glob("*.py")):
-        if py.stem != "__init__":
-            importlib.import_module(f"app.models.{py.stem}")
-    from app.database import Base
-
-    return Base.metadata
 
 
 def _make_179_table(engine: Engine) -> None:
@@ -152,7 +137,7 @@ def test_180_on_a_fresh_create_all_schema_is_a_no_op(
     engine_for_migration: tuple[str, Engine, str],
 ) -> None:
     dialect, engine, _url = engine_for_migration
-    _metadata().create_all(engine)
+    metadata().create_all(engine)
     before = _columns(engine)
     assert "critical_max" in before
 
@@ -174,7 +159,7 @@ def test_create_all_matches_the_migration(engine_for_migration: tuple[str, Engin
 
     with engine.begin() as conn:
         conn.execute(text(f"DROP TABLE {_TABLE}"))
-    _metadata().create_all(engine)
+    metadata().create_all(engine)
     built = _columns(engine)
 
     # SQLite keeps the declared VARCHAR(10): it never enforced it, so 180 leaves it.

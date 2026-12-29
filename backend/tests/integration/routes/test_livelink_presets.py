@@ -298,6 +298,20 @@ async def _stored_contents(db_session, device_id) -> str | None:
     ).scalar_one()
 
 
+async def _device_row(db_session, device_id) -> LiveLinkDevice:
+    return (
+        await db_session.execute(
+            select(LiveLinkDevice).where(LiveLinkDevice.device_id == device_id)
+        )
+    ).scalar_one()
+
+
+async def _make_legacy(db_session, device_id) -> None:
+    """Store no contents, as a sensor from before contents existed has."""
+    (await _device_row(db_session, device_id)).tank_contents = None
+    await db_session.commit()
+
+
 #: The level lines a new sensor starts with: (warning_min, critical_min,
 #: warning_max, critical_max). A holding tank's are on the high side only.
 STARTING_LINES = {
@@ -1064,13 +1078,7 @@ async def test_a_legacy_sensor_with_no_contents_flips_as_propane(
 ):
     """A sensor from before contents (NULL) is propane, so grey water is a flip."""
     device_id, n = await _sensor(client, auth_headers, db_session)
-    device = (
-        await db_session.execute(
-            select(LiveLinkDevice).where(LiveLinkDevice.device_id == device_id)
-        )
-    ).scalar_one()
-    device.tank_contents = None
-    await db_session.commit()
+    await _make_legacy(db_session, device_id)
 
     resp = await _change(client, auth_headers, device_id, {"tank_contents": "grey_water"})
 
@@ -1091,12 +1099,7 @@ async def test_a_null_contents_is_422_and_changes_nothing(
     assert resp.status_code == 422, resp.text
     assert await _stored_contents(db_session, device_id) == "propane"
     assert await _lines(db_session, f"PROPANE_T{n}_LEVEL_PCT") == STARTING_LINES["propane"]
-    device = (
-        await db_session.execute(
-            select(LiveLinkDevice).where(LiveLinkDevice.device_id == device_id)
-        )
-    ).scalar_one()
-    assert device.label == "Front tank"
+    assert (await _device_row(db_session, device_id)).label == "Front tank"
 
 
 @pytest.mark.asyncio
@@ -1152,12 +1155,7 @@ async def test_an_owner_who_is_not_an_admin_cannot_change_the_contents(
     assert resp.status_code == 403, resp.text
     assert await _stored_contents(db_session, device_id) == "propane"
     assert await _lines(db_session, f"PROPANE_T{n}_LEVEL_PCT") == STARTING_LINES["propane"]
-    device = (
-        await db_session.execute(
-            select(LiveLinkDevice).where(LiveLinkDevice.device_id == device_id)
-        )
-    ).scalar_one()
-    assert device.label == "Front tank"
+    assert (await _device_row(db_session, device_id)).label == "Front tank"
 
 
 @pytest.mark.asyncio
@@ -1248,12 +1246,7 @@ async def test_the_device_says_what_its_tank_holds(client, auth_headers, db_sess
     legacy_id, _m = await _sensor(client, auth_headers, db_session)
     odd_id, _o = await _sensor(client, auth_headers, db_session)
     for target, stored in ((legacy_id, None), (odd_id, "diesel")):
-        device = (
-            await db_session.execute(
-                select(LiveLinkDevice).where(LiveLinkDevice.device_id == target)
-            )
-        ).scalar_one()
-        device.tank_contents = stored
+        (await _device_row(db_session, target)).tank_contents = stored
     db_session.add(LiveLinkDevice(device_id="handmade-holds", kind="generic_mqtt"))
     await db_session.commit()
 
@@ -1337,13 +1330,7 @@ async def test_a_legacy_sensor_is_held_to_a_supplys_lines(
 ):
     """NULL contents reads as propane here too."""
     device_id, n = await _sensor(client, auth_headers, db_session)
-    device = (
-        await db_session.execute(
-            select(LiveLinkDevice).where(LiveLinkDevice.device_id == device_id)
-        )
-    ).scalar_one()
-    device.tank_contents = None
-    await db_session.commit()
+    await _make_legacy(db_session, device_id)
 
     resp = await _put_lines(client, auth_headers, f"PROPANE_T{n}_LEVEL_PCT", {"warning_max": 80})
 
