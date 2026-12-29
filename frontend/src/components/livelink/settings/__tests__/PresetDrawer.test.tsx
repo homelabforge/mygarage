@@ -8,7 +8,9 @@ vi.mock('@/services/vehicleService', () => ({
   vehicleService: { list: () => Promise.resolve({ vehicles: [], total: 0 }) },
 }))
 vi.mock('../SensorBlock', () => ({
-  default: ({ device }: { device: { label: string } }) => <p>block {device.label}</p>,
+  default: ({ device, preset }: { device: { label: string }; preset?: { name: string } }) => (
+    <p data-preset={preset?.name}>block {device.label}</p>
+  ),
 }))
 vi.mock('../SensorForm', () => ({
   default: ({ onCreated }: { onCreated: (d: unknown) => void }) => (
@@ -43,8 +45,15 @@ describe('PresetDrawer', () => {
     expect(await screen.findByText('block Front tank')).toBeInTheDocument()
     expect(screen.getByText('block Rear tank')).toBeInTheDocument()
     expect(screen.queryByText('block Shed sensors')).not.toBeInTheDocument()
-    expect(screen.getByText('settings:integrations.presets.mopeka.description')).toBeInTheDocument()
+    expect(screen.getByText('settings:integrations.presets.mopeka.descriptionTanks')).toBeInTheDocument()
     expect(screen.queryByText(PRESET.description)).not.toBeInTheDocument()
+  })
+
+  it('hands each block its preset, which says what a tank may hold', async () => {
+    render(<PresetDrawer open tab={TAB} onClose={vi.fn()} onChanged={vi.fn()} />)
+
+    expect(await screen.findByText('block Front tank')).toHaveAttribute('data-preset', 'mopeka')
+    expect(screen.getByText('block Rear tank')).toHaveAttribute('data-preset', 'mopeka')
   })
 
   it('adds a sensor from inside the drawer and refreshes the card', async () => {

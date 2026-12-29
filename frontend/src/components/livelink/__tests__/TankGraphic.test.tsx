@@ -7,6 +7,14 @@ import TankGraphic from '../TankGraphic'
 const fillOf = (container: HTMLElement): SVGRectElement | null =>
   container.querySelector('rect[clip-path]')
 
+/** The body the fill is clipped to. */
+const bodyOf = (container: HTMLElement): SVGRectElement | null => container.querySelector('clipPath rect')
+
+const sizeOf = (rect: Element): { width: number; height: number } => ({
+  width: Number(rect.getAttribute('width')),
+  height: Number(rect.getAttribute('height')),
+})
+
 /** The body's height in the viewBox; the fill is a share of it. */
 const BODY_HEIGHT = 116
 
@@ -25,6 +33,8 @@ describe('TankGraphic', () => {
     ['accent', 'fill-primary'],
     ['warning', 'fill-warning'],
     ['danger', 'fill-danger'],
+    // An old level: the fill steps back, so it doesn't read as live.
+    ['muted', 'fill-text-faint'],
   ] as const)('fills in the %s colour it is given', (tone, fill) => {
     const { container } = render(<TankGraphic level={50} tone={tone} label="level" />)
 
@@ -55,5 +65,33 @@ describe('TankGraphic', () => {
 
     const under = render(<TankGraphic level={-3} tone="danger" label="level" />)
     expect(Number(fillOf(under.container)!.getAttribute('height'))).toBe(0)
+  })
+
+  it('draws an upright bottle unless told otherwise (guard)', () => {
+    // Guard: passes on main, where every tank is the bottle. Its pair is the holding test below.
+    const { container } = render(<TankGraphic level={50} tone="accent" label="level" />)
+
+    const body = sizeOf(bodyOf(container)!)
+    expect(body.height).toBeGreaterThan(body.width)
+  })
+
+  it('draws a holding tank as a squat box, filled to the level of its own body', () => {
+    const { container } = render(<TankGraphic shape="holding" level={50} tone="warning" label="Level 50%" />)
+
+    const body = sizeOf(bodyOf(container)!)
+    expect(body.width).toBeGreaterThan(body.height)
+    expect(Number(fillOf(container)!.getAttribute('height'))).toBeCloseTo(body.height * 0.5)
+    expect(fillOf(container)).toHaveClass('fill-warning')
+    // The bottle's viewBox, so the card around it doesn't move.
+    expect(container.querySelector('svg')).toHaveAttribute('viewBox', '0 0 100 170')
+    expect(screen.getByText('50%')).toBeInTheDocument()
+  })
+
+  it('never fills a holding tank past its own top', () => {
+    const { container } = render(<TankGraphic shape="holding" level={130} tone="danger" label="level" />)
+
+    const body = sizeOf(bodyOf(container)!)
+    expect(body.width).toBeGreaterThan(body.height)
+    expect(Number(fillOf(container)!.getAttribute('height'))).toBeCloseTo(body.height)
   })
 })

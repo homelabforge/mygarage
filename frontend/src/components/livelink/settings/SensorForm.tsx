@@ -5,16 +5,18 @@ import { Plus } from 'lucide-react'
 
 import { Button, Field, Input, Select } from '@/components/ui'
 import { livelinkService } from '@/services/livelinkService'
-import type { LiveLinkDevice } from '@/types/livelink'
+import type { LiveLinkDevice, TankContents } from '@/types/livelink'
 import type { PresetInfo } from '@/types/livelinkTopicMap'
 import type { Vehicle } from '@/types/vehicle'
 import { getActionErrorMessage } from '@/utils/httpErrorHandler'
 import { presetReadingLabel } from '../presetText'
+import { offeredContents, tankContentsOptions } from '../tankContents'
 import { discoveryFilter, suggestTopics } from './suggestTopics'
 
 /**
- * Add one sensor from a preset: a name, a vehicle, and the topic its level
- * arrives on. The other readings' topics are then suggested, each editable.
+ * Add one sensor from a preset: a name, a vehicle, what its tank holds (when
+ * the preset asks), and the topic its level arrives on. The other readings'
+ * topics are then suggested, each editable.
  *
  * Where a gateway publishes is its owner's choice, so nothing here assumes a
  * layout. On leaving the level field the form listens to the broker for a few
@@ -45,9 +47,13 @@ export default function SensorForm({ preset, vehicles, onCreated, onCancel }: Pr
   const idBase = useId()
   const levelReading = preset.readings.find((r) => r.required) ?? preset.readings[0]
   const others = preset.readings.filter((r) => r !== levelReading)
+  const offered = preset.contents ?? []
 
   const [label, setLabel] = useState('')
   const [vin, setVin] = useState('')
+  // What the tank holds picks the level's starting alert lines, so it's asked
+  // here rather than left to a later edit that would reset them.
+  const [contents, setContents] = useState<TankContents | null>(preset.default_contents ?? offered[0] ?? null)
   const [level, setLevel] = useState('')
   const [topics, setTopics] = useState<Record<string, string>>({})
   // A ref, not state: the suggestion lands after a network wait and must see
@@ -113,6 +119,8 @@ export default function SensorForm({ preset, vehicles, onCreated, onCancel }: Pr
         label: label.trim(),
         vin: vin || null,
         topics: chosen,
+        // A preset with no contents refuses one, so it gets none.
+        ...(offered.length > 0 && contents ? { contents } : {}),
       })
       onCreated(device)
     } catch (err) {
@@ -156,6 +164,16 @@ export default function SensorForm({ preset, vehicles, onCreated, onCancel }: Pr
           />
         </Field>
       </div>
+      {offered.length > 0 ? (
+        <Field id={id('contents')} label={t('integrations.tankContents')}>
+          <Select
+            id={id('contents')}
+            value={contents ?? ''}
+            onChange={(e) => setContents(offeredContents(offered, e.target.value) ?? contents)}
+            options={tankContentsOptions(offered, t)}
+          />
+        </Field>
+      ) : null}
       <Field
         id={id('level')}
         label={t('integrations.levelTopic')}

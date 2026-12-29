@@ -477,6 +477,15 @@
     "otherReadingsHint": "Suggested from what the broker publishes next to the level. Leave a reading empty to skip it.",
     "listeningForReadings": "Listening for this sensor's other readings...",
     "readingTopicsRepeat": "Each reading needs its own topic.",
+    "tankContents": "Contents",
+    "tankContentsFor": "Contents of {{name}}",
+    "tankContentsHint": "Switching between a supply tank and a holding tank resets its level alerts.",
+    "tankContentsNames": {
+      "propane": "Propane",
+      "fresh_water": "Fresh water",
+      "grey_water": "Grey water",
+      "black_water": "Black water"
+    },
     "noSensors": "No sensors yet.",
     "renameSensor": "Rename {{name}}",
     "deleteSensor": "Delete {{name}}",
@@ -485,13 +494,15 @@
     "lastReading": "Last reading {{age}}",
     "readingOld": "(old)",
     "alertsHeading": "Alerts",
-    "alertsHint": "One notification each time a reading drops below a line. Leave a line blank to switch it off.",
+    "alertsHintCross": "One notification each time a reading crosses a line. Leave a line blank to switch it off.",
     "alertLow": "Low",
+    "alertHigh": "High",
     "alertCritical": "Critical",
     "alertOff": "Off",
     "alertField": "{{reading}}: {{line}}",
     "alertRange": "Enter 0 to 100, or leave it blank.",
     "alertCriticalBelowLow": "Critical must be below Low.",
+    "alertCriticalAboveHigh": "Critical must be above High.",
     "saveAlerts": "Save alerts",
     "alertsSaved": "Alerts saved",
     "saveAlertsAction": "save the alerts",
@@ -505,7 +516,7 @@
     },
     "presets": {
       "mopeka": {
-        "description": "Mopeka Pro Check propane tank sensors.",
+        "descriptionTanks": "Mopeka Pro Check tank sensors: propane, fresh, grey or black water.",
         "readings": {
           "LEVEL_PCT": "Level",
           "TEMP_C": "Temperature",

@@ -33,6 +33,12 @@ const PRESET: PresetInfo = {
     r('SENSOR_BATT_PCT', 'battery', 'battery_percent', ['batt']),
   ],
 }
+/** The same preset once it says what its tanks may hold. */
+const TANKS: PresetInfo = {
+  ...PRESET,
+  contents: ['propane', 'fresh_water', 'grey_water', 'black_water'],
+  default_contents: 'propane',
+}
 const VEHICLE = { vin: '4EZFD3821P6080615', nickname: 'Durango', year: 2023, make: 'KZ', model: 'Durango' }
 const LEVEL = 'mygarage/rv/propane/tank1/level_percent'
 // Mopeka's reading labels are looked up by suffix; the mock hands keys back.
@@ -240,5 +246,66 @@ describe('SensorForm', () => {
 
     expect(await screen.findByText('integrations.mqttErrorsTopicMustBeExact')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'integrations.addSensor' })).toBeDisabled()
+  })
+
+  it('asks what the tank holds, starting at the preset default, and sends the pick as contents', async () => {
+    render(<SensorForm preset={TANKS} vehicles={[]} onCreated={vi.fn()} />)
+    const contents = screen.getByLabelText('integrations.tankContents')
+
+    expect(contents).toHaveValue('propane')
+    expect(Array.from((contents as HTMLSelectElement).options).map((o) => o.text)).toEqual([
+      'settings:integrations.tankContentsNames.propane',
+      'settings:integrations.tankContentsNames.fresh_water',
+      'settings:integrations.tankContentsNames.grey_water',
+      'settings:integrations.tankContentsNames.black_water',
+    ])
+    fireEvent.change(contents, { target: { value: 'black_water' } })
+    fireEvent.change(screen.getByLabelText('integrations.sensorName *'), { target: { value: 'Black tank' } })
+    enterLevel('mygarage/rv/waste/black/level_percent')
+    const add = screen.getByRole('button', { name: 'integrations.addSensor' })
+    await waitFor(() => expect(add).toBeEnabled())
+
+    fireEvent.click(add)
+
+    await waitFor(() =>
+      expect(applyPreset).toHaveBeenCalledWith('mopeka', {
+        label: 'Black tank',
+        vin: null,
+        // Nothing heard, so the reference names are suggested.
+        topics: {
+          LEVEL_PCT: 'mygarage/rv/waste/black/level_percent',
+          TEMP_C: 'mygarage/rv/waste/black/temperature_c',
+          SENSOR_BATT_PCT: 'mygarage/rv/waste/black/battery_percent',
+        },
+        contents: 'black_water',
+      }),
+    )
+  })
+
+  it('sends the default contents when left alone', async () => {
+    render(<SensorForm preset={{ ...TANKS, default_contents: 'fresh_water' }} vehicles={[]} onCreated={vi.fn()} />)
+    fireEvent.change(screen.getByLabelText('integrations.sensorName *'), { target: { value: 'Fresh tank' } })
+    enterLevel()
+    const add = screen.getByRole('button', { name: 'integrations.addSensor' })
+    await waitFor(() => expect(add).toBeEnabled())
+
+    fireEvent.click(add)
+
+    await waitFor(() => expect(applyPreset).toHaveBeenCalledWith('mopeka', expect.objectContaining({ contents: 'fresh_water' })))
+  })
+
+  it('asks nothing about contents for a preset with none, and sends none (guard)', async () => {
+    // Guard: passes on main. Its pair is the test above, which fails there.
+    renderForm()
+    fireEvent.change(screen.getByLabelText('integrations.sensorName *'), { target: { value: 'Front tank' } })
+    enterLevel()
+    const add = screen.getByRole('button', { name: 'integrations.addSensor' })
+    await waitFor(() => expect(add).toBeEnabled())
+
+    expect(screen.queryByLabelText('integrations.tankContents')).not.toBeInTheDocument()
+    fireEvent.click(add)
+
+    await waitFor(() => expect(applyPreset).toHaveBeenCalled())
+    expect(applyPreset.mock.calls[0][1]).not.toHaveProperty('contents')
   })
 })

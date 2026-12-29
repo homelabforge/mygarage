@@ -71,6 +71,7 @@ describe('tankLevelTone', () => {
     ['low', 'warning'],
     ['critical', 'danger'],
     ['high', 'warning'],
+    ['critical_high', 'danger'],
   ] as const)('a tank past %s is %s', (band, tone) => {
     expect(tankLevelTone(band)).toBe(tone)
   })
@@ -82,6 +83,7 @@ describe('readingTone', () => {
     ['low', 'warning'],
     ['high', 'warning'],
     ['critical', 'danger'],
+    ['critical_high', 'danger'],
   ] as const)('a reading past %s is %s: a low battery is a warning, not an emergency', (band, tone) => {
     expect(readingTone(band)).toBe(tone)
   })

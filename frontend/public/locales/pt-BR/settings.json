@@ -476,6 +476,15 @@
     "otherReadingsHint": "Sugeridas com base no que o broker publica junto com o nível. Deixe uma leitura vazia para ignorá-la.",
     "listeningForReadings": "Escutando as outras leituras deste sensor...",
     "readingTopicsRepeat": "Cada leitura precisa de um tópico próprio.",
+    "tankContents": "Conteúdo",
+    "tankContentsFor": "Conteúdo de {{name}}",
+    "tankContentsHint": "Trocar entre um tanque de abastecimento e um tanque de retenção redefine os alertas de nível dele.",
+    "tankContentsNames": {
+      "propane": "Propano",
+      "fresh_water": "Água limpa",
+      "grey_water": "Água cinza",
+      "black_water": "Água negra"
+    },
     "noSensors": "Nenhum sensor ainda.",
     "renameSensor": "Renomear {{name}}",
     "deleteSensor": "Excluir {{name}}",
@@ -484,13 +493,15 @@
     "lastReading": "Última leitura {{age}}",
     "readingOld": "(antiga)",
     "alertsHeading": "Alertas",
-    "alertsHint": "Uma notificação cada vez que uma leitura cai abaixo de um limite. Deixe um limite em branco para desativá-lo.",
+    "alertsHintCross": "Uma notificação cada vez que uma leitura cruza um limite. Deixe um limite em branco para desativá-lo.",
     "alertLow": "Baixo",
+    "alertHigh": "Alto",
     "alertCritical": "Crítico",
     "alertOff": "Desligado",
     "alertField": "{{reading}}: {{line}}",
     "alertRange": "Insira de 0 a 100 ou deixe em branco.",
     "alertCriticalBelowLow": "Crítico deve ser menor que Baixo.",
+    "alertCriticalAboveHigh": "Crítico deve ser maior que Alto.",
     "saveAlerts": "Salvar alertas",
     "alertsSaved": "Alertas salvos",
     "saveAlertsAction": "salvar os alertas",
@@ -504,7 +515,7 @@
     },
     "presets": {
       "mopeka": {
-        "description": "Sensores Mopeka Pro Check para cilindros de propano.",
+        "descriptionTanks": "Sensores Mopeka Pro Check para tanques: propano, água limpa, cinza ou negra.",
         "readings": {
           "LEVEL_PCT": "Nível",
           "TEMP_C": "Temperatura",

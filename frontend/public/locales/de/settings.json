@@ -475,6 +475,15 @@
     "otherReadingsHint": "Vorgeschlagen anhand dessen, was der Broker neben dem Füllstand veröffentlicht. Lass einen Messwert leer, um ihn zu überspringen.",
     "listeningForReadings": "Warte auf weitere Messwerte dieses Sensors...",
     "readingTopicsRepeat": "Jeder Messwert braucht ein eigenes Topic.",
+    "tankContents": "Inhalt",
+    "tankContentsFor": "Inhalt von {{name}}",
+    "tankContentsHint": "Ein Wechsel zwischen Vorratstank und Sammeltank setzt die Füllstandswarnungen zurück.",
+    "tankContentsNames": {
+      "propane": "Propan",
+      "fresh_water": "Frischwasser",
+      "grey_water": "Grauwasser",
+      "black_water": "Schwarzwasser"
+    },
     "noSensors": "Noch keine Sensoren.",
     "renameSensor": "{{name}} umbenennen",
     "deleteSensor": "{{name}} löschen",
@@ -483,13 +492,15 @@
     "lastReading": "Letzter Messwert {{age}}",
     "readingOld": "(veraltet)",
     "alertsHeading": "Warnungen",
-    "alertsHint": "Eine Benachrichtigung jedes Mal, wenn ein Messwert unter eine Schwelle fällt. Lass eine Schwelle leer, um sie zu deaktivieren.",
+    "alertsHintCross": "Eine Benachrichtigung jedes Mal, wenn ein Messwert eine Schwelle über- oder unterschreitet. Lass eine Schwelle leer, um sie zu deaktivieren.",
     "alertLow": "Niedrig",
+    "alertHigh": "Hoch",
     "alertCritical": "Kritisch",
     "alertOff": "Aus",
     "alertField": "{{reading}}: {{line}}",
     "alertRange": "Gib 0 bis 100 ein oder lass das Feld leer.",
     "alertCriticalBelowLow": "„Kritisch“ muss unter „Niedrig“ liegen.",
+    "alertCriticalAboveHigh": "„Kritisch“ muss über „Hoch“ liegen.",
     "saveAlerts": "Warnungen speichern",
     "alertsSaved": "Warnungen gespeichert",
     "saveAlertsAction": "Warnungen speichern",
@@ -503,7 +514,7 @@
     },
     "presets": {
       "mopeka": {
-        "description": "Propantank-Sensoren Mopeka Pro Check.",
+        "descriptionTanks": "Tanksensoren Mopeka Pro Check: Propan, Frisch-, Grau- oder Schwarzwasser.",
         "readings": {
           "LEVEL_PCT": "Füllstand",
           "TEMP_C": "Temperatur",

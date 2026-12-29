@@ -5,10 +5,13 @@ import { toast } from 'sonner'
 import { Check, Pencil, SlidersHorizontal, Trash2 } from 'lucide-react'
 
 import { Button, IconButton, Input, Select, useConfirm } from '@/components/ui'
+import { useCanManageInstance } from '@/hooks/useCanManageInstance'
 import { livelinkService } from '@/services/livelinkService'
-import type { DeviceReadingsResponse, LiveLinkDevice } from '@/types/livelink'
+import type { DeviceReadingsResponse, LiveLinkDevice, TankContents } from '@/types/livelink'
+import type { PresetInfo } from '@/types/livelinkTopicMap'
 import type { Vehicle } from '@/types/vehicle'
 import { getActionErrorMessage } from '@/utils/httpErrorHandler'
+import { offeredContents, tankContentsOptions } from '../tankContents'
 import DeviceReadingsList from './DeviceReadingsList'
 import SensorAlerts from './SensorAlerts'
 import TopicMapEditor from './TopicMapEditor'
@@ -18,22 +21,29 @@ import TopicMapEditor from './TopicMapEditor'
  * the way each WiCAN dongle is one row under WiCAN's.
  *
  * The header holds what belongs to the sensor itself (its name, whether it is
- * reporting, which vehicle it feeds); the body is its readings, two to a row,
- * then its alert lines. Topic mappings and delete are one click away but not
- * in the way.
+ * reporting, which vehicle it feeds); the body is what its tank holds, then
+ * its readings, two to a row, then its alert lines. Topic mappings and delete
+ * are one click away but not in the way.
  */
 
 interface Props {
   device: LiveLinkDevice
+  /** The preset it was made from, which says what its tank may hold. */
+  preset: PresetInfo
   vehicles: Vehicle[]
   /** The sensor list or a status changed: the drawer reloads and the card
    *  behind it refetches its strip. */
   onChanged: () => void
 }
 
-export default function SensorBlock({ device, vehicles, onChanged }: Props): ReactElement {
+type Change = { vin?: string; label?: string; tank_contents?: TankContents }
+
+export default function SensorBlock({ device, preset, vehicles, onChanged }: Props): ReactElement {
   const { t } = useTranslation('settings')
   const confirm = useConfirm()
+  // Contents is admin-only on the server (it can reset the level's lines), so
+  // nobody else is offered it, and their edits never carry it.
+  const canChangeContents = useCanManageInstance()
   const idBase = useId()
   const [readings, setReadings] = useState<DeviceReadingsResponse | null>(null)
   const [readingsFailed, setReadingsFailed] = useState(false)
@@ -55,14 +65,15 @@ export default function SensorBlock({ device, vehicles, onChanged }: Props): Rea
     void loadReadings()
   }, [loadReadings])
 
-  const update = async (change: { vin?: string; label?: string }): Promise<void> => {
+  const update = async (change: Change): Promise<void> => {
     setBusy(true)
     try {
       await livelinkService.updateDevice(device.device_id, change)
       setRenaming(false)
       onChanged()
-      // A rename renames the readings too (server side), and a link change
-      // changes which rows count as this sensor's.
+      // A rename renames the readings too (server side), a link change
+      // changes which rows count as this sensor's, and a contents change
+      // between a supply and a holding tank resets the level's lines.
       await loadReadings()
     } catch (error) {
       toast.error(getActionErrorMessage(error, t('integrations.saveSettingsAction')))
@@ -97,6 +108,7 @@ export default function SensorBlock({ device, vehicles, onChanged }: Props): Rea
           ? [t('integrations.statusReceiving'), 'text-success']
           : [t('integrations.sensorNoData'), 'text-warning']
   const name = device.label || device.device_id
+  const offered = preset.contents ?? []
 
   return (
     <section
@@ -170,6 +182,30 @@ export default function SensorBlock({ device, vehicles, onChanged }: Props): Rea
       </header>
 
       {!device.vin ? <p className="text-xs text-warning">{t('integrations.deviceNotLinked')}</p> : null}
+
+      {canChangeContents && offered.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <label htmlFor={`${idBase}-contents`} className="text-xs text-text-mute">
+            {t('integrations.tankContents')}
+          </label>
+          <Select
+            id={`${idBase}-contents`}
+            aria-label={t('integrations.tankContentsFor', { name })}
+            aria-describedby={`${idBase}-contents-hint`}
+            size="sm"
+            value={device.tank_contents ?? preset.default_contents ?? ''}
+            disabled={busy}
+            onChange={(e) => {
+              const picked = offeredContents(offered, e.target.value)
+              if (picked) void update({ tank_contents: picked })
+            }}
+            options={tankContentsOptions(offered, t)}
+          />
+          <p id={`${idBase}-contents-hint`} className="text-xs text-text-mute">
+            {t('integrations.tankContentsHint')}
+          </p>
+        </div>
+      ) : null}
 
       {readingsFailed ? (
         <div className="flex items-center gap-2">

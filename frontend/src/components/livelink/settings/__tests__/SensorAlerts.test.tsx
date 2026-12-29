@@ -48,6 +48,8 @@ const reading = (over: Partial<DeviceReading>): DeviceReading => ({
   max_value: null,
   warning_min: null,
   critical_min: null,
+  warning_max: null,
+  critical_max: null,
   alert_lines: [],
   ...over,
 })
@@ -230,6 +232,14 @@ describe('SensorAlerts', () => {
     expect(hint.closest('.w-20')).toBeNull()
   })
 
+  it('says a notification comes each time a reading crosses a line, either way', () => {
+    renderAlerts()
+
+    expect(
+      screen.getByText('One notification each time a reading crosses a line. Leave a line blank to switch it off.'),
+    ).toBeInTheDocument()
+  })
+
   it('labels each field with its line name alone, and keeps the hint out of the name', () => {
     // The wrapping label used to pull in the unit suffix and the hint too. The name half is a
     // guard (aria-label already won it); the labels half fails if the label wraps again or loses htmlFor.
@@ -239,6 +249,78 @@ describe('SensorAlerts', () => {
     const input = field('Level: Low')
     expect(Array.from(input.labels ?? []).map((l) => l.textContent)).toEqual(['Low'])
     expect(screen.queryByRole('textbox', { name: /numberInput\.groupingHint/ })).toBeNull()
+  })
+})
+
+describe('SensorAlerts: a holding tank', () => {
+  // Grey and black water warn as they fill: High, then Critical above it.
+  const HOLDING: DeviceReading[] = [
+    reading({
+      param_key: LEVEL,
+      display_name: 'Tank 1 level',
+      warning_max: 75,
+      critical_max: 90,
+      alert_lines: ['high', 'critical_high'],
+    }),
+    reading({ param_key: BATTERY, display_name: 'Tank 1 battery', warning_min: 20, alert_lines: ['low'] }),
+  ]
+
+  it('offers High and Critical on the level, with what is set now, and no Low', () => {
+    renderAlerts(HOLDING)
+
+    expect(field('Level: High').value).toBe('75')
+    expect(field('Level: Critical').value).toBe('90')
+    expect(screen.queryByRole('textbox', { name: 'Level: Low' })).toBeNull()
+    // The battery keeps its Low whatever the tank holds.
+    expect(field('Battery: Low').value).toBe('20')
+  })
+
+  it('saves the high pair to warning_max and critical_max', async () => {
+    const { onSaved } = renderAlerts(HOLDING)
+
+    type('Level: High', '70')
+    type('Level: Critical', '85')
+    fireEvent.click(save())
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalled())
+    expect(updateParameter).toHaveBeenCalledTimes(1)
+    expect(updateParameter).toHaveBeenCalledWith(LEVEL, { warning_max: 70, critical_max: 85 })
+  })
+
+  it.each([
+    ['75', '75'],
+    ['60', '75'],
+  ])('refuses critical %s at or below high %s', (critical, high) => {
+    renderAlerts(HOLDING)
+
+    type('Level: High', high)
+    type('Level: Critical', critical)
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Critical must be above High.')
+    expect(save()).toBeDisabled()
+  })
+
+  it('lets a critical high line stand alone', async () => {
+    const { onSaved } = renderAlerts(HOLDING)
+
+    type('Level: High', '')
+    type('Level: Critical', '95')
+    fireEvent.click(save())
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalled())
+    expect(updateParameter).toHaveBeenCalledWith(LEVEL, { warning_max: null, critical_max: 95 })
+  })
+
+  it('shows the new pair once a contents change reloads the readings', () => {
+    // A flip from supply to holding resets the lines server side; the block hands the new ones in.
+    const { rerender } = renderAlerts()
+    type('Level: Low', '30')
+
+    rerender(<SensorAlerts readings={HOLDING} sensorLabel="Tank 1" onSaved={vi.fn()} />)
+
+    expect(field('Level: High').value).toBe('75')
+    expect(field('Level: Critical').value).toBe('90')
+    expect(save()).toBeDisabled()
   })
 })
 

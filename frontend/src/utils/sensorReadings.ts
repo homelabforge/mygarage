@@ -6,6 +6,7 @@
 
 import type { Tone } from '@/components/ui'
 import type { LiveSensor, TelemetryLatestValue } from '@/types/livelink'
+import { parseAPITimestampMs } from './parseAPITimestamp'
 import type { ConvertedTelemetry } from './telemetryUnits'
 import { convertTelemetryValue } from './telemetryUnits'
 import { formatAtPrecision, type UnitFormat } from './unitFormat'
@@ -23,11 +24,24 @@ type Translate = (key: string, options?: Record<string, unknown>) => string
 /** Which alert line a reading is past, as the server works it out. */
 type AlertBand = TelemetryLatestValue['alert_band']
 
-export type TankTone = Extract<Tone, 'accent' | 'warning' | 'danger'>
+/** `muted` is a level that hasn't been measured since (`levelIsOld`). */
+export type TankTone = Extract<Tone, 'accent' | 'warning' | 'danger' | 'muted'>
 
-/** Red below critical, amber past any other line (a low battery wants
+/** Red past either critical line, amber past any other (a low battery wants
  *  replacing, it is not an emergency). */
-const BAND_TONE = { critical: 'danger', low: 'warning', high: 'warning' } as const
+const BAND_TONE = {
+  critical: 'danger',
+  critical_high: 'danger',
+  low: 'warning',
+  high: 'warning',
+} as const satisfies Record<NonNullable<AlertBand>, TankTone>
+
+/**
+ * How much newer than the level a rejected read must be before the level
+ * counts as old. A sloshing tank throws the odd bad read between good ones,
+ * and this keeps it from flickering.
+ */
+export const STALE_AFTER_MS = 5 * 60 * 1000
 
 /**
  * "Tank 1 sensor heard" under "Tank 1" is "Sensor heard". A name someone
@@ -86,6 +100,25 @@ export function tankLevelTone(band: AlertBand): TankTone {
 /** A reading's colour beside the tank. */
 export function readingTone(band: AlertBand): Extract<Tone, 'danger' | 'warning' | 'default'> {
   return band ? BAND_TONE[band] : 'default'
+}
+
+/**
+ * Whether the tank's level hasn't been measured since its timestamp: the
+ * sensor's rejected-reads count is above 0 and stamped more than
+ * `STALE_AFTER_MS` after the level. The count runs since the last good read,
+ * so a newer non-zero one means nothing good has come in since.
+ *
+ * Both times are the server's, so a browser clock that's off can't move it.
+ * No level means nothing to call old.
+ */
+export function levelIsOld(
+  level: TelemetryLatestValue | undefined,
+  rejected: TelemetryLatestValue | undefined,
+): boolean {
+  if (!level || !rejected || !(rejected.value > 0)) return false
+  const levelAt = parseAPITimestampMs(level.timestamp)
+  const rejectedAt = parseAPITimestampMs(rejected.timestamp)
+  return levelAt !== null && rejectedAt !== null && rejectedAt - levelAt > STALE_AFTER_MS
 }
 
 /** What one tank card shows. */

@@ -101,7 +101,13 @@ export default function PresetDrawer({ open, tab, onClose, onChanged }: Props): 
             <p className="text-sm text-text-mute">{t('integrations.noSensors')}</p>
           ) : (
             sensors.map((sensor) => (
-              <SensorBlock key={sensor.device_id} device={sensor} vehicles={vehicles} onChanged={changed} />
+              <SensorBlock
+                key={sensor.device_id}
+                device={sensor}
+                preset={preset}
+                vehicles={vehicles}
+                onChanged={changed}
+              />
             ))
           )}
 

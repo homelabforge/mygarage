@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { ReactNode } from 'react'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import type { LiveLinkDevice } from '@/types/livelink'
+import type { PresetInfo } from '@/types/livelinkTopicMap'
 import settingsEn from '../../../../locales/en/settings.json'
 
 // The delete prompt renders the way en reads, since what name it shows is
@@ -26,6 +27,9 @@ const svc = vi.hoisted(() => ({
 }))
 vi.mock('@/services/livelinkService', () => ({ livelinkService: svc }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+// Who's looking, read through the real useCanManageInstance.
+const auth = vi.hoisted(() => ({ isAdmin: true, authMode: 'local' }))
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => auth }))
 // The list has its own suite; here only what the block hands it matters.
 vi.mock('../DeviceReadingsList', () => ({
   default: ({ sensorLabel, compact }: { sensorLabel?: string; compact?: boolean }) => (
@@ -49,6 +53,15 @@ import { Drawer } from '../../../ui'
 import { answerConfirm, escapeConfirm, withConfirm } from '../../../../__tests__/confirmHelpers'
 
 const VEHICLE = { vin: '4EZFD3821P6080615', nickname: 'Durango', year: 2023, make: 'KZ', model: 'Durango' }
+const PRESET: PresetInfo = {
+  name: 'mopeka',
+  title: 'Mopeka',
+  description: 'Mopeka Pro Check tank sensors.',
+  kind: 'generic_mqtt',
+  readings: [],
+  contents: ['propane', 'fresh_water', 'grey_water', 'black_water'],
+  default_contents: 'propane',
+}
 const sensor = (overrides: Partial<LiveLinkDevice> = {}): LiveLinkDevice =>
   ({
     device_id: 'mopeka-t1',
@@ -56,19 +69,26 @@ const sensor = (overrides: Partial<LiveLinkDevice> = {}): LiveLinkDevice =>
     label: 'Front tank',
     vin: VEHICLE.vin,
     preset_key: 'mopeka',
+    tank_contents: 'propane',
     enabled: true,
     device_status: 'unknown',
     ...overrides,
   }) as unknown as LiveLinkDevice
 
-const renderBlock = (device = sensor()) => {
+const renderBlock = (device = sensor(), preset = PRESET) => {
   const onChanged = vi.fn()
-  render(<SensorBlock device={device} vehicles={[VEHICLE as never]} onChanged={onChanged} />, { wrapper: withConfirm })
+  render(<SensorBlock device={device} preset={preset} vehicles={[VEHICLE as never]} onChanged={onChanged} />, {
+    wrapper: withConfirm,
+  })
   return { onChanged }
 }
 
+const contentsPicker = (): HTMLElement | null => screen.queryByRole('combobox', { name: 'integrations.tankContentsFor' })
+
 beforeEach(() => {
   vi.clearAllMocks()
+  auth.isAdmin = true
+  auth.authMode = 'local'
   svc.getDeviceReadings.mockResolvedValue({ device_id: 'mopeka-t1', vin: VEHICLE.vin, online: true, readings: [] })
   svc.updateDevice.mockResolvedValue({})
   svc.deleteDevice.mockResolvedValue(undefined)
@@ -196,7 +216,7 @@ describe('SensorBlock', () => {
     const onClose = vi.fn()
     render(
       <Drawer open onClose={onClose} title="Host drawer">
-        <SensorBlock device={sensor()} vehicles={[VEHICLE as never]} onChanged={vi.fn()} />
+        <SensorBlock device={sensor()} preset={PRESET} vehicles={[VEHICLE as never]} onChanged={vi.fn()} />
       </Drawer>,
       { wrapper: withConfirm },
     )
@@ -207,5 +227,66 @@ describe('SensorBlock', () => {
     expect(onClose).not.toHaveBeenCalled()
     expect(screen.getByRole('dialog', { name: 'Host drawer' })).toBeInTheDocument()
     expect(svc.deleteDevice).not.toHaveBeenCalled()
+  })
+
+  it('lets an admin change what the tank holds through PUT, then reloads the readings whose lines may have reset', async () => {
+    const { onChanged } = renderBlock()
+    await screen.findByText('readings for Front tank compact')
+    const picker = contentsPicker()!
+
+    expect(picker).toHaveValue('propane')
+    expect(screen.getByText('integrations.tankContentsHint')).toBeInTheDocument()
+    fireEvent.change(picker, { target: { value: 'grey_water' } })
+
+    await waitFor(() => expect(svc.updateDevice).toHaveBeenCalledWith('mopeka-t1', { tank_contents: 'grey_water' }))
+    expect(svc.updateDevice).toHaveBeenCalledTimes(1)
+    expect(onChanged).toHaveBeenCalled()
+    await waitFor(() => expect(svc.getDeviceReadings).toHaveBeenCalledTimes(2))
+  })
+
+  it('shows what the server says the tank holds', async () => {
+    renderBlock(sensor({ tank_contents: 'black_water' }))
+
+    expect(await screen.findByRole('combobox', { name: 'integrations.tankContentsFor' })).toHaveValue('black_water')
+  })
+
+  it.each([
+    [true, 'local', true],
+    [true, 'oidc', true],
+    // Sign-in off: the server takes everyone as admin.
+    [false, 'none', true],
+    // The two non-admin rows pass on main too; the three above are their pair.
+    [false, 'local', false],
+    [false, 'oidc', false],
+  ])('offers the contents only to an admin (isAdmin=%s, auth %s: %s)', async (isAdmin, authMode, shown) => {
+    auth.isAdmin = isAdmin
+    auth.authMode = authMode
+    renderBlock()
+    await screen.findByText('readings for Front tank compact')
+
+    expect(contentsPicker() !== null).toBe(shown)
+    expect(screen.queryByText('integrations.tankContentsHint') !== null).toBe(shown)
+  })
+
+  it("never sends contents from a non-admin's edits (guard)", async () => {
+    // Guard: passes on main, which never sends contents. Its pair is the admin table above.
+    // The server answers a non-admin's tank_contents with 403, so an ordinary edit must not carry one.
+    auth.isAdmin = false
+    renderBlock()
+    const picker = await screen.findByRole('combobox', { name: 'integrations.sourceVehicleFor' })
+
+    fireEvent.change(picker, { target: { value: '' } })
+
+    await waitFor(() => expect(svc.updateDevice).toHaveBeenCalled())
+    expect(svc.updateDevice.mock.calls[0][1]).not.toHaveProperty('tank_contents')
+    expect(contentsPicker()).toBeNull()
+  })
+
+  it('offers no contents for a preset that has none (guard)', async () => {
+    // Guard: passes on main, which never offers contents. Its pair is the admin table above.
+    renderBlock(sensor({ tank_contents: null }), { ...PRESET, contents: [], default_contents: null })
+    await screen.findByText('readings for Front tank compact')
+
+    expect(contentsPicker()).toBeNull()
   })
 })

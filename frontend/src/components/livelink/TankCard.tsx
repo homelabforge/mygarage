@@ -4,11 +4,12 @@ import { useTranslation } from 'react-i18next'
 import { formatDistanceToNow } from 'date-fns'
 
 import { Mono } from '@/components/ui'
-import type { LiveSensor, TelemetryLatestValue } from '@/types/livelink'
+import type { LiveSensor, TankContents, TelemetryLatestValue } from '@/types/livelink'
 import { getDateFnsLocale } from '@/utils/dateUtils'
 import { parseAPITimestamp } from '@/utils/parseAPITimestamp'
 import {
   formatSensorReading,
+  levelIsOld,
   readingTone,
   sensorReadingName,
   tankContent,
@@ -16,12 +17,13 @@ import {
 } from '@/utils/sensorReadings'
 import { getParamDisplayName } from '@/utils/telemetryUnits'
 import type { UnitFormat } from '@/utils/unitFormat'
-import TankGraphic from './TankGraphic'
+import TankGraphic, { type TankShape } from './TankGraphic'
 
 /**
- * One propane tank on the Live tab: the tank filled to its level, and the
- * sensor's other readings beside it under short names ("Sensor heard", not
- * "Tank 1 sensor heard": the card already says which tank).
+ * One tank on the Live tab: the tank filled to its level, and the sensor's
+ * other readings beside it under short names ("Sensor heard", not "Tank 1
+ * sensor heard": the card already says which tank). A propane bottle is drawn
+ * as one; water, fresh or waste, as a holding tank.
  *
  * The show-on-dashboard switches from Settings still apply. A hidden reading
  * leaves the list; a hidden level takes the tank graphic with it. The colours
@@ -30,10 +32,19 @@ import TankGraphic from './TankGraphic'
  *
  * A crossed line is also said in words, on the tank and to a screen reader.
  * The amber and red accents fill a normal tank in nearly the alert's own
- * colour, so colour alone cannot carry it.
+ * colour, so colour alone cannot carry it. A level that hasn't been measured
+ * since (`levelIsOld`) is drawn muted and says so instead.
  */
 
 type Translate = (key: string, options?: Record<string, unknown>) => string
+
+/** Which picture each contents gets. Keyed by the generated union, so a new value fails tsc here. */
+const TANK_SHAPE: Record<TankContents, TankShape> = {
+  propane: 'bottle',
+  fresh_water: 'holding',
+  grey_water: 'holding',
+  black_water: 'holding',
+}
 
 /**
  * The word on the tank once a line is crossed, and what a screen reader hears.
@@ -41,12 +52,20 @@ type Translate = (key: string, options?: Record<string, unknown>) => string
  */
 function describeLevel(
   fill: TelemetryLatestValue | undefined,
+  old: boolean,
   t: Translate,
 ): { status: string | null; label: string } {
   if (!fill) return { status: null, label: t('livelink.tankLevelUnknown') }
   const level = Math.round(fill.value)
+  if (old) {
+    // Its band was worked out on this same old level, so it says nothing new.
+    const at = parseAPITimestamp(fill.timestamp)
+    const age = at ? formatDistanceToNow(at, { addSuffix: true, locale: getDateFnsLocale() }) : ''
+    return { status: t('livelink.tankOld'), label: t('livelink.tankLevelOld', { level, age }) }
+  }
   switch (fill.alert_band) {
     case 'critical':
+    case 'critical_high':
       return { status: t('livelink.tankCritical'), label: t('livelink.tankLevelCritical', { level }) }
     case 'low':
       return { status: t('livelink.tankLow'), label: t('livelink.tankLevelLow', { level }) }
@@ -68,8 +87,11 @@ export default function TankCard({ sensor, values, unitFormat }: Props): ReactEl
   const { t } = useTranslation('vehicles')
   const headingId = useId()
   const fill = sensor.fill_key ? values.get(sensor.fill_key) : undefined
+  const old = levelIsOld(fill, sensor.stale_key ? values.get(sensor.stale_key) : undefined)
   const { drawsTank, rows } = tankContent(sensor, values)
-  const { status, label } = describeLevel(fill, t)
+  const { status, label } = describeLevel(fill, old, t)
+  // No contents, or one this build doesn't know, gets the bottle.
+  const shape = sensor.tank_contents ? TANK_SHAPE[sensor.tank_contents] : undefined
 
   const times = (sensor.readings ?? []).flatMap((reading) => {
     const at = values.get(reading.param_key)?.timestamp
@@ -100,7 +122,8 @@ export default function TankCard({ sensor, values, unitFormat }: Props): ReactEl
         {drawsTank ? (
           <TankGraphic
             level={fill?.value ?? null}
-            tone={tankLevelTone(fill?.alert_band)}
+            tone={old ? 'muted' : tankLevelTone(fill?.alert_band)}
+            shape={shape}
             status={status}
             label={label}
             className="h-40 w-24 shrink-0"

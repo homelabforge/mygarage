@@ -872,9 +872,11 @@
     "tankLevelLow": "Nível {{level}}%, baixo",
     "tankLevelCritical": "Nível {{level}}%, crítico",
     "tankLevelHigh": "Nível {{level}}%, alto",
+    "tankLevelOld": "Nível {{level}}%, última medição {{age}}",
     "tankLow": "Baixo",
     "tankCritical": "Crítico",
     "tankHigh": "Alto",
+    "tankOld": "Leitura antiga",
     "lastReading": "Última leitura {{age}}"
   },
   "noteList": {
