@@ -81,8 +81,7 @@ def plain_preset(monkeypatch) -> None:
         title="Plain",
         key_prefix="PLAINTEST",
         device_prefix="plaintest-t",
-        contents=None,
-        default_contents=None,
+        contents=(),
     )
     monkeypatch.setitem(PRESETS, plain.name, plain)
 

@@ -21,19 +21,24 @@ value is canonical (`alert_quantity`).
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Literal, Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from sqlalchemy import update
 
+from app.constants.livelink_vocab import LINE_COLUMN, AlertLine
+
 if TYPE_CHECKING:
+    from sqlalchemy import ColumnElement
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from app.models.livelink_parameter import LiveLinkParameter
     from app.utils.render_context import RenderContext
 
-AlertBand = Literal["low", "critical", "high", "critical_high"]
+#: The band a value is in, named for the line it's past.
+AlertBand = AlertLine
 
 #: How far a value must come back past the line it crossed before that alert
 #: can fire again. Without it a level jittering around 25% notifies on every dip.
@@ -73,12 +78,7 @@ def band_line(band: AlertBand, lines: AlertLines) -> float:
 
     Raises ValueError when that line is not set: no value can be in its band.
     """
-    line = {
-        "critical_high": lines.critical_max,
-        "high": lines.warning_max,
-        "critical": lines.critical_min,
-        "low": lines.warning_min,
-    }[band]
+    line: float | None = getattr(lines, LINE_COLUMN[band])
     if line is None:
         raise ValueError(f"no {band} line is set")
     return line
@@ -279,3 +279,29 @@ async def _write_back(db: AsyncSession, alert: ThresholdAlert) -> None:
         )
         .values(values)
     )
+
+
+async def clear_hold(
+    db: AsyncSession,
+    where: ColumnElement[bool],
+    *,
+    lines: Mapping[str, float | None] | None = None,
+    clear_band: bool,
+) -> None:
+    """Clear the retry hold on the rows `where` picks, because their lines change.
+
+    A send still out was decided on the old lines: with its hold gone its
+    result writes nothing (`_write_back`), and the new lines aren't held back
+    by it. `lines` go in the same statement. `clear_band` drops the notified
+    band too, for lines that moved to the other side of the scale.
+
+    An UPDATE, not attribute writes: an ingest may have committed a hold since
+    the caller loaded the row, and None over a loaded None writes nothing
+    (F-1). Does not commit.
+    """
+    from app.models.livelink_parameter import LiveLinkParameter
+
+    values: dict[str, object] = {**(lines or {}), "alert_retry_at": None}
+    if clear_band:
+        values["alert_state"] = None
+    await db.execute(update(LiveLinkParameter).where(where).values(values))

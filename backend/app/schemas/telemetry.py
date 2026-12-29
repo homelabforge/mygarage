@@ -6,6 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.constants.livelink_vocab import AlertLine
 from app.schemas.livelink import DeviceStatusType, LenientECUStatus, LenientTankContents
 
 # =============================================================================
@@ -29,7 +30,7 @@ class TelemetryLatestValue(BaseModel):
         default=None, description="Urgent high threshold, above warning_max"
     )
     in_warning: bool = Field(default=False, description="Whether value is outside thresholds")
-    alert_band: Literal["low", "critical", "high", "critical_high"] | None = Field(
+    alert_band: AlertLine | None = Field(
         default=None,
         description=(
             "Which alert line the value is past: below low, below critical (a "

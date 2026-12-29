@@ -699,7 +699,7 @@ async def test_a_hold_committed_after_the_flip_loaded_the_row_is_still_cleared(
     stage = livelink_service.stage_contents_change
     ingested: list[bool] = []
 
-    async def _ingest_first(db: AsyncSession, *args: Any) -> bool:
+    async def _ingest_first(db: AsyncSession, *args: Any) -> None:
         loaded = (
             await db.execute(
                 select(LiveLinkParameter).where(LiveLinkParameter.param_key == propane_sensor.key)
@@ -711,7 +711,7 @@ async def test_a_hold_committed_after_the_flip_loaded_the_row_is_still_cleared(
             await other.commit()
         await asyncio.sleep(0)  # the send starts
         ingested.append(True)
-        return await stage(db, *args)
+        await stage(db, *args)
 
     monkeypatch.setattr(livelink_service, "stage_contents_change", _ingest_first)
     await _flip(client, auth_headers, propane_sensor.device_id, "grey_water")

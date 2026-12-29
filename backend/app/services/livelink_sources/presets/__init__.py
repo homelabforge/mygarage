@@ -33,8 +33,9 @@ PRESETS: dict[str, Preset] = {
         readings=mopeka.READINGS,
         storage_interval_seconds=mopeka.STORAGE_INTERVAL_SECONDS,
         fill_suffix="LEVEL_PCT",
+        # Propane first: it's the default, what a sensor from before
+        # contents existed holds.
         contents=("propane", "fresh_water", "grey_water", "black_water"),
-        default_contents="propane",
         stale_suffix="REJECTED",
     )
 }

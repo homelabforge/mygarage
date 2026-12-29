@@ -16,7 +16,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
-from app.constants.livelink_vocab import AlertLine, TankContents
+from fastapi import HTTPException
+
+from app.constants.livelink_vocab import LINE_COLUMN, AlertLine, TankContents
+from app.services.livelink_sources.presets import PRESETS
 from app.utils.lenient_vocab import warn_once
 from app.utils.logging_utils import sanitize_for_log
 
@@ -26,36 +29,6 @@ if TYPE_CHECKING:
 
 #: A supply warns as it empties, a holding tank as it fills.
 ContentsKind = Literal["supply", "holding"]
-
-
-@dataclass(frozen=True)
-class ContentsSpec:
-    """One contents value: its kind, and where a new sensor's level lines start."""
-
-    kind: ContentsKind
-    #: The warning line: Low for a supply, High for a holding tank.
-    warning: float
-    #: The urgent line past it: below Low for a supply, above High for a holding tank.
-    critical: float
-
-
-_SUPPLY = ContentsSpec("supply", warning=25.0, critical=10.0)
-_HOLDING = ContentsSpec("holding", warning=75.0, critical=90.0)
-
-CONTENTS: dict[TankContents, ContentsSpec] = {
-    "propane": _SUPPLY,
-    "fresh_water": _SUPPLY,
-    "grey_water": _HOLDING,
-    "black_water": _HOLDING,
-}
-
-#: The parameter column each alert line is stored in.
-LINE_COLUMN: dict[AlertLine, str] = {
-    "low": "warning_min",
-    "critical": "critical_min",
-    "high": "warning_max",
-    "critical_high": "critical_max",
-}
 
 
 @dataclass(frozen=True)
@@ -73,21 +46,69 @@ class ReadingLines:
         """The parameter columns these alert lines are stored in, in the same order."""
         return tuple(LINE_COLUMN[line] for line in self.alert_lines)
 
+    def columns(self) -> dict[str, float | None]:
+        """All four line columns and their values, for a row write."""
+        return {column: getattr(self, column) for column in LINE_COLUMN.values()}
 
-def effective_contents(device: LiveLinkDevice, preset: Preset | None) -> TankContents | None:
+
+@dataclass(frozen=True)
+class ContentsSpec:
+    """One contents value: its kind, and the fill reading's lines under it."""
+
+    kind: ContentsKind
+    #: Where a new sensor's level lines start, and the ones Settings offers:
+    #: Low and Critical below it for a supply, High and Critical above it for
+    #: a holding tank.
+    lines: ReadingLines
+
+
+_SUPPLY = ContentsSpec(
+    "supply", ReadingLines(("low", "critical"), warning_min=25.0, critical_min=10.0)
+)
+_HOLDING = ContentsSpec(
+    "holding", ReadingLines(("high", "critical_high"), warning_max=75.0, critical_max=90.0)
+)
+
+CONTENTS: dict[TankContents, ContentsSpec] = {
+    "propane": _SUPPLY,
+    "fresh_water": _SUPPLY,
+    "grey_water": _HOLDING,
+    "black_water": _HOLDING,
+}
+
+
+def checked_contents(preset: Preset | None, value: TankContents | None) -> TankContents | None:
+    """What a request asks a sensor of `preset` to hold, once the preset offers it.
+
+    None is the preset's default, and stays None for a preset with no
+    contents. Raises 422 for a value the preset doesn't offer, which is any
+    value at all on a device no preset made.
+    """
+    if value is None:
+        return preset.default_contents if preset else None
+    if preset is None or value not in preset.contents:
+        sensor = f"A {preset.title} sensor" if preset else "This device"
+        raise HTTPException(status_code=422, detail=f"{sensor} can't hold {value}")
+    return value
+
+
+def effective_contents(device: LiveLinkDevice) -> TankContents | None:
     """What a sensor's tank holds, as every reader takes it.
 
-    The stored value, or the preset's default when it's NULL: a sensor made
+    The stored value, or its preset's default when it's NULL: a sensor made
     before contents existed, or by an old request racing the upgrade, holds
-    propane. A value this preset doesn't offer (a downgrade, a hand edit)
+    propane. A value the preset doesn't offer (a downgrade, a hand edit)
     reads as the default too, logged once, the way a lenient response reads
-    an unknown value. None when there's no preset or it has no contents.
+    an unknown value. None when no preset made it or the preset has no
+    contents.
     """
-    if preset is None or preset.contents is None or preset.default_contents is None:
+    preset = PRESETS.get(device.preset_key or "")
+    default = preset.default_contents if preset else None
+    if preset is None or default is None:
         return None
     stored = device.tank_contents
     if stored is None:
-        return preset.default_contents
+        return default
     for offered in preset.contents:
         if offered == stored:
             return offered
@@ -95,10 +116,10 @@ def effective_contents(device: LiveLinkDevice, preset: Preset | None) -> TankCon
         "LiveLinkDevice",
         "tank_contents",
         stored,
-        preset.default_contents,
+        default,
         lambda: f"device_id={sanitize_for_log(device.device_id)}",
     )
-    return preset.default_contents
+    return default
 
 
 def reading_lines(
@@ -110,14 +131,7 @@ def reading_lines(
     the reading itself. With no contents the fill is an ordinary reading too.
     """
     if contents is not None and reading.suffix == preset.fill_suffix:
-        spec = CONTENTS[contents]
-        if spec.kind == "holding":
-            return ReadingLines(
-                ("high", "critical_high"), warning_max=spec.warning, critical_max=spec.critical
-            )
-        return ReadingLines(
-            ("low", "critical"), warning_min=spec.warning, critical_min=spec.critical
-        )
+        return CONTENTS[contents].lines
     offered: list[AlertLine] = []
     if reading.low is not None:
         offered.append("low")

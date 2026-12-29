@@ -12,21 +12,22 @@ import logging
 from typing import get_args
 
 import pytest
+from fastapi import HTTPException
 
-from app.constants.livelink_vocab import AlertLine, TankContents
+from app.constants.livelink_vocab import LINE_COLUMN, AlertLine, TankContents
 from app.models.livelink_device import LiveLinkDevice
 from app.services.livelink_sources.presets import PRESETS
 from app.services.livelink_sources.presets.contents import (
     CONTENTS,
-    LINE_COLUMN,
     ReadingLines,
+    checked_contents,
     effective_contents,
     reading_lines,
 )
 
 MOPEKA = PRESETS["mopeka"]
 #: The same sensor with no contents setting, as another preset might be.
-PLAIN = dataclasses.replace(MOPEKA, name="plain", contents=None, default_contents=None)
+PLAIN = dataclasses.replace(MOPEKA, name="plain", contents=())
 
 #: The binding table: (kind, the fill reading's warning_min, critical_min,
 #: warning_max, critical_max) for a new sensor.
@@ -82,13 +83,12 @@ def test_the_level_carries_no_lines_of_its_own():
     assert (level.low, level.critical) == (None, None)
 
 
-def test_a_preset_cannot_default_to_contents_it_does_not_offer():
-    with pytest.raises(ValueError):
-        dataclasses.replace(MOPEKA, contents=("propane",), default_contents="grey_water")
-    with pytest.raises(ValueError):
-        dataclasses.replace(MOPEKA, contents=None, default_contents="propane")
-    with pytest.raises(ValueError):
-        dataclasses.replace(MOPEKA, contents=("propane",), default_contents=None)
+def test_the_default_is_the_first_contents_and_none_without_any():
+    """So a preset can't default to contents it doesn't offer."""
+    assert dataclasses.replace(MOPEKA, contents=("grey_water", "propane")).default_contents == (
+        "grey_water"
+    )
+    assert PLAIN.default_contents is None
 
 
 def test_the_stale_marker_is_the_rejected_count():
@@ -175,12 +175,12 @@ def test_only_percent_readings_offer_alert_lines():
 
 @pytest.mark.parametrize("contents", list(TABLE))
 def test_a_stored_value_is_the_sensors_contents(contents):
-    assert effective_contents(_device(contents), MOPEKA) == contents
+    assert effective_contents(_device(contents)) == contents
 
 
 def test_a_legacy_null_reads_as_the_presets_default():
     """A sensor made before contents existed, or by a racing old request, is propane."""
-    assert effective_contents(_device(None), MOPEKA) == "propane"
+    assert effective_contents(_device(None)) == "propane"
 
 
 def test_an_unknown_stored_value_reads_as_the_default_and_logs_once(caplog):
@@ -189,14 +189,49 @@ def test_an_unknown_stored_value_reads_as_the_default_and_logs_once(caplog):
     device = _device("diesel_fuel")
 
     with caplog.at_level(logging.WARNING, logger="app.utils.lenient_vocab"):
-        first = effective_contents(device, MOPEKA)
-        second = effective_contents(device, MOPEKA)
+        first = effective_contents(device)
+        second = effective_contents(device)
 
     assert (first, second) == ("propane", "propane")
     warned = [r for r in caplog.records if "diesel_fuel" in r.getMessage()]
     assert len(warned) == 1
 
 
-def test_no_preset_or_no_contents_means_none():
-    assert effective_contents(_device("grey_water"), None) is None
-    assert effective_contents(_device("grey_water"), PLAIN) is None
+def test_no_preset_or_no_contents_means_none(monkeypatch):
+    monkeypatch.setitem(PRESETS, PLAIN.name, PLAIN)
+
+    assert effective_contents(_device("grey_water", preset_key=None)) is None
+    assert effective_contents(_device("grey_water", preset_key="unknown")) is None
+    assert effective_contents(_device("grey_water", preset_key=PLAIN.name)) is None
+
+
+# ---------------------------------------------------------------------------
+# checked_contents
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("preset", "value", "checked"),
+    [
+        pytest.param(MOPEKA, "grey_water", "grey_water", id="offered"),
+        pytest.param(MOPEKA, None, "propane", id="null-is-the-default"),
+        pytest.param(PLAIN, None, None, id="no-contents-holds-none"),
+    ],
+)
+def test_a_request_gets_the_contents_its_preset_offers(preset, value, checked):
+    assert checked_contents(preset, value) == checked
+
+
+@pytest.mark.parametrize(
+    ("preset", "value", "detail"),
+    [
+        pytest.param(MOPEKA, "diesel", "A Mopeka sensor can't hold diesel", id="not-offered"),
+        pytest.param(PLAIN, "propane", "A Mopeka sensor can't hold propane", id="no-contents"),
+        pytest.param(None, "propane", "This device can't hold propane", id="no-preset"),
+    ],
+)
+def test_contents_the_preset_does_not_offer_is_one_422(preset, value, detail):
+    with pytest.raises(HTTPException) as refused:
+        checked_contents(preset, value)
+
+    assert (refused.value.status_code, refused.value.detail) == (422, detail)

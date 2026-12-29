@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Literal
 
 from app.constants.livelink_vocab import TankContents
@@ -56,21 +57,27 @@ class Preset:
     storage_interval_seconds: int
     #: The reading the Live tab draws as the tank's fill, if the preset has one.
     fill_suffix: str | None = None
-    #: What a sensor's tank may hold, if it says (`contents.py`). None for a
-    #: preset whose sensors have no such setting.
-    contents: tuple[TankContents, ...] | None = None
-    #: What a new sensor holds, and what a NULL reads as. Set with `contents`.
-    default_contents: TankContents | None = None
+    #: What a sensor's tank may hold (`contents.py`), its default first. Empty
+    #: for a preset whose sensors have no such setting.
+    contents: tuple[TankContents, ...] = ()
     #: The reading whose newer non-zero value says the fill hasn't been
     #: measured since, if the preset has one.
     stale_suffix: str | None = None
 
-    def __post_init__(self) -> None:
-        """Contents and their default come together, the default among them."""
-        if (self.contents is None) != (self.default_contents is None):
-            raise ValueError(f"{self.name}: contents and default_contents are set together")
-        if self.contents is not None and self.default_contents not in self.contents:
-            raise ValueError(f"{self.name}: default_contents isn't one of its contents")
+    @property
+    def default_contents(self) -> TankContents | None:
+        """What a new sensor holds, and what a NULL reads as: the first contents."""
+        return self.contents[0] if self.contents else None
+
+    @property
+    def fill_reading(self) -> PresetReading | None:
+        """The reading the Live tab draws as the tank's fill, if the preset has one."""
+        return self.reading(self.fill_suffix) if self.fill_suffix else None
+
+    @cached_property
+    def _key_pattern(self) -> re.Pattern[str]:
+        # Built once per preset: every reading of every sensor goes through it.
+        return re.compile(rf"^{re.escape(self.key_prefix)}_T(\d+)_(.+)$")
 
     def key(self, index: int, suffix: str) -> str:
         """Sensor `index`'s parameter key for one reading."""
@@ -82,13 +89,18 @@ class Preset:
 
     def split_key(self, param_key: str) -> tuple[int, str] | None:
         """(sensor index, reading suffix) for a key of this preset's shape."""
-        match = re.match(rf"^{re.escape(self.key_prefix)}_T(\d+)_(.+)$", param_key)
+        match = self._key_pattern.match(param_key)
         return (int(match.group(1)), match.group(2)) if match else None
 
     def index_of_key(self, param_key: str) -> int | None:
         """The sensor index a key of this preset's shape carries, else None."""
         parts = self.split_key(param_key)
         return parts[0] if parts else None
+
+    def suffix_of_key(self, param_key: str) -> str | None:
+        """The reading suffix a key of this preset's shape carries, else None."""
+        parts = self.split_key(param_key)
+        return parts[1] if parts else None
 
     def index_of_device(self, device_id: str) -> int | None:
         """The sensor index a device id of this preset's shape carries, else None."""
@@ -101,5 +113,5 @@ class Preset:
 
     def reading_of_key(self, param_key: str) -> PresetReading | None:
         """The reading a key of this preset's shape is, if the preset has it."""
-        parts = self.split_key(param_key)
-        return self.reading(parts[1]) if parts else None
+        suffix = self.suffix_of_key(param_key)
+        return self.reading(suffix) if suffix else None

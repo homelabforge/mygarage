@@ -581,9 +581,10 @@ class LiveLinkService:
 
         ``tank_contents`` sets what a preset sensor's tank holds, and between a
         supply and a holding tank resets its level's lines
-        (`stage_contents_change`, which raises 422 for a null or a device with
-        no contents). Staged last, so a ValueError from the checks above leaves
-        nothing of it, and committed with everything else here.
+        (`stage_contents_change`, which raises 422 for contents the device's
+        preset doesn't offer; the schema refuses a null). Staged last, so a
+        ValueError from the checks above leaves nothing of it, and committed
+        with everything else here.
         """
         device = await self.get_device_by_id(device_id)
         if not device:

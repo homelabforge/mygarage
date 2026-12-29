@@ -8,10 +8,11 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.constants.livelink_vocab import LINE_COLUMN
 from app.database import get_db
 from app.models.livelink_device import LiveLinkDevice
 from app.models.livelink_parameter import LiveLinkParameter
@@ -65,6 +66,7 @@ from app.services.auth import (
 )
 from app.services.dtc_service import DTCService
 from app.services.firmware_service import FirmwareService
+from app.services.livelink_alerts import clear_hold
 from app.services.livelink_integrations import (
     derive_broker_status,
     derive_group_status,
@@ -78,6 +80,7 @@ from app.services.livelink_sources.generic_mqtt import GenericMqttModule
 from app.services.livelink_sources.presets import PRESETS
 from app.services.livelink_sources.presets.contents import (
     ReadingLines,
+    checked_contents,
     effective_contents,
     reading_lines,
 )
@@ -311,7 +314,7 @@ async def _device_responses(
             update={
                 "movement_unreadable": d.device_id in unreadable,
                 "online": device_is_online(d, timeout, now),
-                "tank_contents": effective_contents(d, PRESETS.get(d.preset_key or "")),
+                "tank_contents": effective_contents(d),
             }
         )
         for d in devices
@@ -611,7 +614,8 @@ _BOUNDED_PERCENT_CLASSES = frozenset({"percentage", "power_factor", "propane", "
 
 
 #: The alert lines an update can set, as named on the model and the schema.
-_ALERT_LINES = ("warning_min", "critical_min", "warning_max", "critical_max")
+#: `_check_alert_lines` reports the first bad one in this order.
+_ALERT_LINES = tuple(LINE_COLUMN.values())
 
 
 def _check_alert_lines(
@@ -684,15 +688,8 @@ async def update_parameter(
     fill = await fill_key_lines(db, param_key) if lines else None
     _check_alert_lines(param, lines, fill)
     if any(getattr(param, name) != line for name, line in lines.items()):
-        # A send that's out was decided on the old lines: without its hold its
-        # result lands nowhere, and the new lines aren't held back by it. An
-        # UPDATE, not an attribute write: an ingest may have committed a hold
-        # since this row was loaded, and None over a loaded None writes nothing.
-        await db.execute(
-            update(LiveLinkParameter)
-            .where(LiveLinkParameter.id == param.id)
-            .values(alert_retry_at=None)
-        )
+        # The band stays: these lines are on the same side as the old ones.
+        await clear_hold(db, LiveLinkParameter.id == param.id, clear_band=False)
     for name, line in lines.items():
         setattr(param, name, line)
     if updates.display_order is not None:
@@ -1488,7 +1485,7 @@ async def get_device_readings(
             values[param_key] = (value, timestamp)
 
     preset = PRESETS.get(device.preset_key or "")
-    contents = effective_contents(device, preset)
+    contents = effective_contents(device)
     readings: list[DeviceReading] = []
     for key in param_keys:
         parameter = parameters.get(key)
@@ -1791,7 +1788,7 @@ async def list_presets(
                 )
                 for r in p.readings
             ],
-            contents=list(p.contents or ()),
+            contents=list(p.contents),
             default_contents=p.default_contents,
         )
         for p in PRESETS.values()
@@ -1832,14 +1829,11 @@ async def apply_preset(
             status_code=422, detail=f"A topic is required for: {', '.join(missing)}"
         )
     # Omitted or null is the preset's default, so an old client keeps working.
-    if body.contents is not None and body.contents not in (preset.contents or ()):
-        raise HTTPException(
-            status_code=422, detail=f"A {preset.title} sensor can't hold {body.contents}"
-        )
+    contents = checked_contents(preset, body.contents)
 
     vin = await _resolve_new_device_vin(db, body.vin, current_user)
     try:
-        device = await create_sensor(db, preset, body.label, vin, body.topics, body.contents)
+        device = await create_sensor(db, preset, body.label, vin, body.topics, contents)
         await db.commit()
     except IntegrityError:
         # Two applies at once read the same free index (or topic), and the
