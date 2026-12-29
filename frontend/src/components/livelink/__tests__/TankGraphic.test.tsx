@@ -51,6 +51,28 @@ describe('TankGraphic', () => {
     expect(container.querySelectorAll('text')).toHaveLength(1)
   })
 
+  it.each([
+    ['ru', 'Устаревшее показание'],
+    ['uk', 'Застаріле показання'],
+    ['it', 'Lettura vecchia'],
+    ['de', 'Alter Messwert'],
+    ['en', 'Old reading'],
+  ])('wraps a long status (%s) inside the tank instead of one fixed SVG line', (_lang, status) => {
+    // An SVG <text> never wraps, and the svg clips it: the shipped de, it,
+    // uk and ru words for an old reading ran off both sides. HTML in the
+    // picture wraps at its spaces, so any word fits.
+    const { container } = render(<TankGraphic level={40} tone="warning" status={status} label="Level 40%" />)
+
+    const word = screen.getByText(status)
+    expect(word.closest('text')).toBeNull()
+    expect(word.closest('foreignObject')).not.toBeNull()
+    expect(word).toHaveStyle({ whiteSpace: 'normal', overflowWrap: 'anywhere' })
+    // The level is still the only SVG text.
+    expect(container.querySelectorAll('text')).toHaveLength(1)
+    // As wide as the picture, so a short status stays on one line.
+    expect(Number(word.closest('foreignObject')!.getAttribute('width'))).toBeGreaterThanOrEqual(96)
+  })
+
   it('draws an empty tank before the first reading', () => {
     const { container } = render(<TankGraphic level={null} tone="accent" label="Level not reported yet" />)
 

@@ -1,5 +1,5 @@
 import { useId } from 'react'
-import type { ReactElement } from 'react'
+import type { CSSProperties, ReactElement } from 'react'
 
 import { formatAtPrecision } from '@/utils/unitFormat'
 import type { TankTone } from '@/utils/sensorReadings'
@@ -28,7 +28,7 @@ interface Props {
   tone: TankTone
   /** Which picture. The bottle unless told otherwise. */
   shape?: TankShape
-  /** A word under the level ("Low") once a line is crossed. */
+  /** A word under the level ("Low") once a line is crossed. Wraps when it's long. */
   status?: string | null
   /** What a screen reader hears, e.g. "Level 72%". */
   label: string
@@ -40,6 +40,23 @@ const BODY = {
   bottle: { x: 10, y: 34, width: 80, height: 116, rx: 30 },
   holding: { x: 6, y: 46, width: 88, height: 80, rx: 16 },
 } satisfies Record<TankShape, { x: number; y: number; width: number; height: number; rx: number }>
+
+/**
+ * The status under the level. HTML, not an SVG `<text>`: that never wraps, and
+ * the svg clips it, so "Устаревшее показание" ran off both sides. The box is
+ * the picture's width so a short word sits on one line as it always did, and
+ * a long one wraps at its spaces. `anywhere` is for a single word too long
+ * for the box, which breaks rather than clipping.
+ */
+const STATUS_BOX = { x: 1, width: 98, height: 40 }
+const STATUS_STYLE: CSSProperties = {
+  fontSize: 11,
+  lineHeight: '12px',
+  letterSpacing: 1,
+  textAlign: 'center',
+  whiteSpace: 'normal',
+  overflowWrap: 'anywhere',
+}
 
 const FILL_CLASS: Record<TankTone, string> = {
   // `--color-primary` is `var(--accent)`, so this follows the accent setting.
@@ -150,17 +167,12 @@ export default function TankGraphic({
         {clamped == null ? '--' : `${formatAtPrecision(clamped, 0)}%`}
       </text>
       {status ? (
-        <text
-          x="50"
-          y={middle + 22}
-          textAnchor="middle"
-          className="fill-text font-semibold uppercase"
-          fontSize="11"
-          letterSpacing="1"
-          aria-hidden="true"
-        >
-          {status}
-        </text>
+        // Placed so its first line's baseline lands where the old SVG line's did, middle + 22.
+        <foreignObject {...STATUS_BOX} y={middle + 12} aria-hidden="true">
+          <div className="text-text font-semibold uppercase" style={STATUS_STYLE}>
+            {status}
+          </div>
+        </foreignObject>
       ) : null}
     </svg>
   )
