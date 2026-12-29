@@ -173,16 +173,16 @@ line is off. The lines colour the tank on the Live tab, and each sends one
 notification when the reading crosses it, through LiveLink's threshold alert
 (switched off by **Parameter threshold breaches** in LiveLink's settings). It
 fires again only after the reading comes back 5 points past the Low or High
-line, so refilling a supply or emptying a holding tank re-arms it and a level
-wobbling at a line does not. If no notification service takes it, it tries
-again after the alert cooldown. WiCAN readings keep repeating their alerts
-every alert cooldown.
+line (the Critical line, if that one is blank), so refilling a supply or
+emptying a holding tank re-arms it and a level wobbling at a line does not. If
+no notification service takes it, it tries again after the alert cooldown.
+WiCAN readings keep repeating their alerts every alert cooldown.
 
-A level the sensor hasn't measured since is marked **Old reading** on the Live
-tab and drawn grey instead of in its alert colour. That shows once the sensor's
-**Rejected readings** count is above 0 and more than 5 minutes newer than the
-level, so it needs the rejected readings topic mapped. A tank with no level has
-nothing to mark.
+A level the sensor hasn't been able to measure again is marked **Old reading**
+on the Live tab and drawn grey instead of its usual colour. That shows once the
+sensor's **Rejected readings** count is above 0 and more than 5 minutes newer
+than the level, so it needs the rejected readings topic mapped. A tank with no
+level has nothing to mark.
 
 #### Reading Mopeka values
 

@@ -90,9 +90,10 @@ class LiveLinkDevice(Base):
     #: What a preset sensor's tank holds (`TankContents` in
     #: `app/constants/livelink_vocab.py`), which picks its level's alert lines
     #: (each value's kind and lines are in `presets/contents.py`). NULL on any
-    #: other device, and on a sensor from before it existed, which reads as its
-    #: preset's default. Validated by the API, not a DB CHECK, so responses
-    #: read it leniently.
+    #: other device. Migration 181 filled in propane on older sensors, so a
+    #: preset sensor is NULL only if an old request raced the upgrade, and that
+    #: reads as its preset's default. Validated by the API, not a DB CHECK, so
+    #: responses read it leniently.
     tank_contents: Mapped[str | None] = mapped_column(String(20))
 
     kind: Mapped[str] = mapped_column(
