@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Browser sign-in moves to database-backed sessions. Everyone signs in once after updating; old JWT cookies are not accepted. The user-created widget API keys (`X-API-Key`) and the LiveLink/webhook credentials are unchanged. Scripts that call the API with the login `access_token` or `Authorization: Bearer` can no longer use them: the rest of the API now needs a signed-in session cookie, and widget API keys only cover the widget endpoints.
 
-Migrations 172 and 173 are FATAL: startup stops if the session or two-factor schema cannot be applied. Migrations 176 and 177 are FATAL too: startup stops if the inspection reminder columns cannot be added. Migrations 178 and 179 are FATAL as well: startup stops if the tank ethanol column or the fill-up fuels table cannot be added. The first-release `secret.key` file is no longer read; the settings encryption key (`settings.key`) still protects other secrets and now also protects TOTP secrets, so keep it with backups.
+Migrations 172 and 173 are FATAL: startup stops if the session or two-factor schema cannot be applied. Migrations 176 and 177 are FATAL too: startup stops if the inspection reminder columns cannot be added. Migrations 178 and 179 are FATAL as well: startup stops if the tank ethanol column or the fill-up fuels table cannot be added. So are migrations 180 and 181: startup stops if the LiveLink urgent high alert line or the tank contents column cannot be added. The first-release `secret.key` file is no longer read; the settings encryption key (`settings.key`) still protects other secrets and now also protects TOTP secrets, so keep it with backups.
 
 ### Added
 - The theme switcher has a System option that follows your device’s light or dark appearance automatically, including changes while the app is open. Existing theme preferences are unchanged.
@@ -25,6 +25,7 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - Fill-ups on a flex fuel vehicle can record the tank ethanol %, with a LiveLink suggestion in the fuel form and a one-tap LiveLink chip in the fill-up list.
 - The Analytics page shows fuel economy by ethanol blend.
 - A fill-up on a flex fuel vehicle can hold two or three fuels, each with its own volume, price and pump ethanol %.
+- LiveLink tank sensors can be set to propane, fresh, grey or black water; holding tanks warn when they're getting full.
 
 ### Changed
 - Existing Portuguese vehicles have their inspection reminders recomputed: cars past age 8 move to yearly, pickups and vans to a first inspection at 2 years, and motorcycles lose their schedule.

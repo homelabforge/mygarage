@@ -101,9 +101,9 @@ A preset adds one sensor at a time. Each sensor is its own device, and a
 preset's sensors share one tab, the way WiCAN's dongles do.
 
 Add a sensor from **Add source**, or from the preset's tab once it has one: a
-name, a vehicle, and the exact topic its level arrives on. MyGarage then
-listens to the broker for a few seconds and suggests the other readings'
-topics:
+name, a vehicle, what the tank holds (**Contents**, below), and the exact topic
+its level arrives on. MyGarage then listens to the broker for a few seconds and
+suggests the other readings' topics:
 
 - The segment of the level topic that names the level is the one that varies,
   and every other segment must match. `rv/propane/tank1/level_percent` looks in
@@ -115,9 +115,9 @@ topics:
   retained), each reading gets a guess from the reference names below.
 
 Every suggestion is editable, and only the level is required. Each sensor gets
-its own parameter keys (`PROPANE_T3_LEVEL_PCT`, never reused after a sensor is
-deleted), its readings are named after it ("Front tank level") and follow a
-rename, and the storage interval is set on every reading.
+its own parameter keys (`PROPANE_T3_LEVEL_PCT` whatever the tank holds, never
+reused after a sensor is deleted), its readings are named after it ("Front tank
+level") and follow a rename, and the storage interval is set on every reading.
 
 The reference names come from one ESPHome gateway. They are an example, not a
 requirement:
@@ -132,27 +132,75 @@ mygarage/rv/propane/tank1/rejected_readings
 mygarage/rv/propane/tank1/availability
 ```
 
-Each tank has its own alert lines, under **Alerts** in its block: the level
-warns below **Low** (25% on a new sensor) and again below **Critical** (10%),
-and the sensor battery warns below **Low** (20%). A blank line is off. The
-lines colour the tank on the Live tab, and each sends one notification when
-the reading drops below it, through LiveLink's threshold alert (switched off
-by **Parameter threshold breaches** in LiveLink's settings). It fires again
-only after the reading climbs 5 points back above the line, so a refill
-re-arms it and a level wobbling at 25% does not. If no notification service
-takes it, it tries again after the alert cooldown. WiCAN readings keep
-repeating their alerts every alert cooldown.
+The same gateway publishes its waste tanks the same way, the black tank here
+and the grey one under `mygarage/rv/waste/grey/`:
 
-Reading Mopeka values:
+```
+mygarage/rv/waste/black/level_percent
+mygarage/rv/waste/black/temperature_c
+mygarage/rv/waste/black/battery_percent
+mygarage/rv/waste/black/reading_quality
+mygarage/rv/waste/black/depth_mm
+mygarage/rv/waste/black/rejected_readings
+mygarage/rv/waste/black/availability
+```
+
+#### Tank contents
+
+Each Mopeka sensor has a **Contents** setting: Propane, Fresh water, Grey water
+or Black water. You pick it when you add the sensor. After that only an admin
+can change it, in the sensor's block on the Mopeka tab. A sensor added before
+the setting existed holds propane.
+
+- Propane and fresh water are supplies. The level warns as the tank empties:
+  below **Low** (25% on a new sensor) and again below **Critical** (10%).
+- Grey and black water are holding tanks. The level warns as the tank fills:
+  above **High** (75% on a new sensor) and again above **Critical** (90%).
+
+Switching between a supply and a holding tank resets the level's lines to the
+new kind's starting ones and clears any alert it was holding. Switching within
+a kind, propane to fresh water or grey to black, keeps your lines.
+
+On the Live tab a propane tank is drawn as a bottle, and a water tank, fresh or
+waste, as a rectangular tank. Contents changes only that picture and the alert
+lines: the level is shown as the gateway publishes it.
+
+#### Alerts
+
+Each tank has its own alert lines, under **Alerts** in its block: the level's
+two, and the sensor battery's **Low** (20%) whatever the tank holds. A blank
+line is off. The lines colour the tank on the Live tab, and each sends one
+notification when the reading crosses it, through LiveLink's threshold alert
+(switched off by **Parameter threshold breaches** in LiveLink's settings). It
+fires again only after the reading comes back 5 points past the Low or High
+line, so refilling a supply or emptying a holding tank re-arms it and a level
+wobbling at a line does not. If no notification service takes it, it tries
+again after the alert cooldown. WiCAN readings keep repeating their alerts
+every alert cooldown.
+
+A level the sensor hasn't measured since is marked **Old reading** on the Live
+tab and drawn grey instead of in its alert colour. That shows once the sensor's
+**Rejected readings** count is above 0 and more than 5 minutes newer than the
+level, so it needs the rejected readings topic mapped. A tank with no level has
+nothing to mark.
+
+#### Reading Mopeka values
 
 - Signal quality gates only the level and depth. Temperature and battery
   publish regardless, so "sensor heard" means the radio was heard, not that the
   measurement is valid.
-- Rejected readings above 0 is the real "this retained level is stale" flag.
+- Rejected readings above 0 is the real "this retained level is stale" flag,
+  and what **Old reading** goes by.
 - "Sensor heard" is not cleared when the gateway itself dies.
 - A bottle can read deeper than its calibrated full depth (a 30 lb bottle
   calibrated full at 381 mm reads 395 to 400 mm), so the level is **saturated
   at 100%** and the first few percent of consumption are invisible.
+- An empty holding tank gives no echo: the sensor reads quality 0 and the
+  gateway publishes no level at all, not 0%. A new sensor on an empty tank
+  shows no level until there's something in it.
+- ESPHome works out depth with propane's speed of sound whatever the tank
+  holds, so a water tank reads far too low unless its gateway rescales depth
+  and level for water.
 
 ### What a generic source deliberately cannot do
 
