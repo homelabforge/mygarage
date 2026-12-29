@@ -25,12 +25,16 @@ class TelemetryLatestValue(BaseModel):
     # Display metadata
     warning_min: float | None = Field(default=None, description="Low warning threshold")
     warning_max: float | None = Field(default=None, description="High warning threshold")
+    critical_max: float | None = Field(
+        default=None, description="Urgent high threshold, above warning_max"
+    )
     in_warning: bool = Field(default=False, description="Whether value is outside thresholds")
-    alert_band: Literal["low", "critical", "high"] | None = Field(
+    alert_band: Literal["low", "critical", "high", "critical_high"] | None = Field(
         default=None,
         description=(
             "Which alert line the value is past: below low, below critical (a "
-            "tank's red line, under low), or above high. None inside its lines."
+            "tank's red line, under low), above high, or above critical high "
+            "(a holding tank's red line, over high). None inside its lines."
         ),
     )
     show_on_dashboard: bool = Field(

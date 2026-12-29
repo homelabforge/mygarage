@@ -96,11 +96,15 @@ def alerts_inline() -> Iterator[None]:
     `test_threshold_alert_off_ingest.py` pins that). The tests of WHAT gets
     sent and stamped flush without committing, so they deliver it inline:
     the same `deliver_threshold_alert`, minus the wait for a commit.
+
+    Flushed first: in production the hold is committed before the send's own
+    session runs, and the write-back only lands on a row that carries it.
     """
     from app.services.livelink_alerts import ThresholdAlert, deliver_threshold_alert
     from app.services.telemetry_service import TelemetryService
 
     async def _inline(self: TelemetryService, alert: ThresholdAlert) -> None:
+        await self.db.flush()
         await deliver_threshold_alert(self.db, alert)
 
     with patch.object(TelemetryService, "_send_alert", _inline):

@@ -1,8 +1,10 @@
 """When a LiveLink reading's alert lines notify.
 
-A reading may carry three lines on its `LiveLinkParameter`: a low warning
-(`warning_min`), a lower critical one (`critical_min`) and a high one
-(`warning_max`). A value past a line is in that line's band.
+A reading may carry four lines on its `LiveLinkParameter`: a low warning
+(`warning_min`) and a lower critical one (`critical_min`), a high one
+(`warning_max`) and a higher critical one (`critical_max`). A value past a
+line is in that line's band. A propane or fresh water tank warns as it empties,
+a grey or black one as it fills.
 
 Most readings (WiCAN's) notify on every reading past a line, held back only by
 the alert cooldown. A preset sensor's readings notify once per crossing
@@ -23,13 +25,15 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Literal, Protocol
 
+from sqlalchemy import update
+
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from app.models.livelink_parameter import LiveLinkParameter
     from app.utils.render_context import RenderContext
 
-AlertBand = Literal["low", "critical", "high"]
+AlertBand = Literal["low", "critical", "high", "critical_high"]
 
 #: How far a value must come back past the line it crossed before that alert
 #: can fire again. Without it a level jittering around 25% notifies on every dip.
@@ -42,6 +46,7 @@ class AlertLinesShape(Protocol):
     warning_min: float | None
     critical_min: float | None
     warning_max: float | None
+    critical_max: float | None
 
 
 # Pyright never applies a descriptor's __get__ when it matches a protocol, so an
@@ -51,7 +56,9 @@ type AlertLines = LiveLinkParameter | AlertLinesShape
 
 
 def alert_band(value: float, lines: AlertLines) -> AlertBand | None:
-    """The band `value` is in, or None. The high line is checked first, as it always was."""
+    """The band `value` is in, or None. The high side is checked first, as it always was."""
+    if lines.critical_max is not None and value > lines.critical_max:
+        return "critical_high"
     if lines.warning_max is not None and value > lines.warning_max:
         return "high"
     if lines.critical_min is not None and value < lines.critical_min:
@@ -67,6 +74,7 @@ def band_line(band: AlertBand, lines: AlertLines) -> float:
     Raises ValueError when that line is not set: no value can be in its band.
     """
     line = {
+        "critical_high": lines.critical_max,
         "high": lines.warning_max,
         "critical": lines.critical_min,
         "low": lines.warning_min,
@@ -76,16 +84,21 @@ def band_line(band: AlertBand, lines: AlertLines) -> float:
     return line
 
 
+#: (band, state) pairs that are a way back from a worse band, not a new alert.
+_RECOVERIES = frozenset({("low", "critical"), ("high", "critical_high")})
+
+
 def crossing(
     state: str | None, value: float, lines: AlertLines
 ) -> tuple[AlertBand | None, str | None]:
     """For a notify-once reading: (the band to notify now or None, the state to keep).
 
     Notifies on entering a band it has not notified. Climbing from critical
-    back to low is a recovery, not a new alert. Re-arms (state None) only once
-    the value is REARM_MARGIN clear of the low line (the critical line when
-    there is no low one) or below the high line; until then it keeps its state,
-    so jitter at a line is silent.
+    back to low, or falling from critical_high back to high, is a recovery,
+    not a new alert. Re-arms (state None) only once the value is REARM_MARGIN
+    clear of the line on its side: the low line (the critical one when there is
+    no low one), or the high line (the critical_high one when there is no high
+    one). Until then it keeps its state, so jitter at a line is silent.
 
     When it returns a band to notify, the state it returns is the current one:
     the caller stores the band only once a send is delivered, so a failed send
@@ -93,12 +106,12 @@ def crossing(
     """
     band = alert_band(value, lines)
     if band is not None:
-        if band == state or (band == "low" and state == "critical"):
+        if band == state or (band, state) in _RECOVERIES:
             return None, state
         return band, state
 
-    if state == "high":
-        line = lines.warning_max
+    if state in ("high", "critical_high"):
+        line = lines.warning_max if lines.warning_max is not None else lines.critical_max
         clear = line is None or value <= line - REARM_MARGIN
     else:
         line = lines.warning_min if lines.warning_min is not None else lines.critical_min
@@ -190,6 +203,9 @@ class ThresholdAlert:
     once: bool
     #: When it was decided: the cooldown stamp, if a service takes it.
     at: datetime
+    #: The retry hold the decision put on the row (`alert_retry_at`). The
+    #: write-back lands only while the row still carries it.
+    hold: datetime
     vehicle_name: str
     parameter_name: str
     value: float
@@ -211,9 +227,9 @@ async def deliver_threshold_alert(db: AsyncSession, alert: ThresholdAlert) -> No
     the next try waits one cooldown (R2).
 
     A reading that re-armed the band while the send was out wins: the band
-    isn't stored, so the next crossing notifies.
+    isn't stored, so the next crossing notifies. So does a line change: see
+    `_write_back`.
     """
-    from app.models.livelink_parameter import LiveLinkParameter
     from app.services.notifications.dispatcher import NotificationDispatcher
 
     try:
@@ -232,10 +248,34 @@ async def deliver_threshold_alert(db: AsyncSession, alert: ThresholdAlert) -> No
             del _in_flight[alert.param_id]
     if not any(results.values()):
         return
-    param = await db.get(LiveLinkParameter, alert.param_id)
-    if param is None:
-        return  # deleted while the send was out
-    param.warning_last_notified_at = alert.at
-    param.alert_retry_at = None
+    await _write_back(db, alert)
+
+
+async def _write_back(db: AsyncSession, alert: ThresholdAlert) -> None:
+    """Stamp a delivered send on its row, if the row still carries its hold.
+
+    A line change clears the hold, and every new decision stamps a later one,
+    so a result that lands after either matches nothing and writes nothing.
+    A check on the line values would let a change and its undo through (ABA),
+    and the send can land after it left `_in_flight`, so memory can't tell.
+    A row deleted meanwhile matches nothing too.
+
+    One UPDATE, ORM-enabled so a session that already holds the row (an
+    inline delivery in a test) sees the write.
+    """
+    from app.models.livelink_parameter import LiveLinkParameter
+
+    values: dict[str, object] = {
+        "warning_last_notified_at": alert.at,
+        "alert_retry_at": None,
+    }
     if alert.once and not (alert.flight is not None and alert.flight.rearmed):
-        param.alert_state = alert.band
+        values["alert_state"] = alert.band
+    await db.execute(
+        update(LiveLinkParameter)
+        .where(
+            LiveLinkParameter.id == alert.param_id,
+            LiveLinkParameter.alert_retry_at == alert.hold,
+        )
+        .values(values)
+    )

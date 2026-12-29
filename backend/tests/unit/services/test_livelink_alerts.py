@@ -4,7 +4,8 @@ notify-once crossing a preset sensor's readings use.
 A tank sits below its low line for days, so a cooldown would repeat the same
 alert every half hour until the refill. Once per crossing instead: notify on
 entering a band, again only for a worse one, and re-arm only after the value
-climbs clear of the line.
+climbs clear of the line. A holding tank is the same story upside down: it
+fills past its high line, then its critical one, and re-arms once emptied.
 """
 
 from dataclasses import dataclass
@@ -19,10 +20,13 @@ class Lines:
     warning_min: float | None = None
     critical_min: float | None = None
     warning_max: float | None = None
+    critical_max: float | None = None
 
 
 TANK = Lines(warning_min=25.0, critical_min=10.0)
 BATTERY = Lines(warning_min=20.0)
+#: A grey or black water tank: it warns as it fills.
+HOLDING = Lines(warning_max=75.0, critical_max=90.0)
 
 
 @pytest.mark.unit
@@ -53,16 +57,46 @@ class TestAlertBand:
     def test_no_lines_no_band(self):
         assert alert_band(-1000.0, Lines()) is None
 
+    @pytest.mark.parametrize(
+        ("value", "band"),
+        [
+            (40.0, None),
+            (75.0, None),
+            (75.1, "high"),
+            (90.0, "high"),
+            (90.1, "critical_high"),
+            (100.0, "critical_high"),
+        ],
+    )
+    def test_a_holding_tank(self, value, band):
+        """critical_max is checked before warning_max, or a full tank only ever reads high."""
+        assert alert_band(value, HOLDING) == band
+
+    def test_critical_high_alone_is_still_a_line(self):
+        assert alert_band(95.0, Lines(critical_max=90.0)) == "critical_high"
+        assert alert_band(85.0, Lines(critical_max=90.0)) is None
+
+    @pytest.mark.parametrize(
+        ("value", "band"),
+        [(95.0, "critical_high"), (80.0, "high"), (50.0, None), (20.0, "low"), (5.0, "critical")],
+    )
+    def test_all_four_lines(self, value, band):
+        lines = Lines(warning_min=25.0, critical_min=10.0, warning_max=75.0, critical_max=90.0)
+        assert alert_band(value, lines) == band
+
 
 @pytest.mark.unit
 class TestBandLine:
     def test_each_band_names_its_line(self):
-        lines = Lines(warning_min=25.0, critical_min=10.0, warning_max=90.0)
-        assert [band_line(b, lines) for b in ("low", "critical", "high")] == [25.0, 10.0, 90.0]
+        lines = Lines(warning_min=25.0, critical_min=10.0, warning_max=75.0, critical_max=90.0)
+        bands = ("low", "critical", "high", "critical_high")
+        assert [band_line(b, lines) for b in bands] == [25.0, 10.0, 75.0, 90.0]
 
     def test_a_band_without_its_line_is_an_error(self):
         with pytest.raises(ValueError):
             band_line("critical", Lines(warning_min=25.0))
+        with pytest.raises(ValueError):
+            band_line("critical_high", Lines(warning_max=75.0))
 
 
 @pytest.mark.unit
@@ -128,3 +162,58 @@ class TestCrossing:
         lines = Lines(warning_min=10.0, warning_max=60.0)
         assert crossing("high", 5.0, lines) == ("low", "high")
         assert crossing("low", 61.0, lines) == ("high", "low")
+
+
+@pytest.mark.unit
+class TestCrossingHigh:
+    """The high side mirrors the low one: high, then critical_high, and back."""
+
+    def test_filling_past_high_notifies_high(self):
+        assert crossing(None, 80.0, HOLDING) == ("high", None)
+
+    def test_filling_past_critical_notifies_once_more(self):
+        assert crossing("high", 95.0, HOLDING) == ("critical_high", "high")
+
+    def test_straight_to_critical_high_skips_high(self):
+        assert crossing(None, 95.0, HOLDING) == ("critical_high", None)
+
+    def test_staying_past_critical_is_silent(self):
+        assert crossing("critical_high", 97.0, HOLDING) == (None, "critical_high")
+
+    def test_falling_back_between_the_lines_is_a_recovery_not_an_alert(self):
+        """Dumping a little isn't emptying the tank: high again must not notify."""
+        assert crossing("critical_high", 85.0, HOLDING) == (None, "critical_high")
+
+    @pytest.mark.parametrize("state", ["high", "critical_high"])
+    def test_rearms_at_the_high_line_less_the_margin(self, state):
+        assert crossing(state, 75.0 - REARM_MARGIN + 0.1, HOLDING) == (None, state)
+        assert crossing(state, 75.0 - REARM_MARGIN, HOLDING) == (None, None)
+
+    @pytest.mark.parametrize("state", ["high", "critical_high"])
+    def test_without_a_high_line_rearms_at_critical_less_the_margin(self, state):
+        """Its own line, as a lone critical_min rearms against itself."""
+        lines = Lines(critical_max=90.0)
+        assert crossing(state, 90.0 - REARM_MARGIN + 0.1, lines) == (None, state)
+        assert crossing(state, 90.0 - REARM_MARGIN, lines) == (None, None)
+
+    def test_both_high_lines_gone_rearms(self):
+        assert crossing("critical_high", 95.0, Lines(warning_min=10.0)) == (None, None)
+
+    def test_the_other_direction_still_notifies(self):
+        lines = Lines(warning_min=10.0, warning_max=60.0, critical_max=80.0)
+        assert crossing("critical_high", 5.0, lines) == ("low", "critical_high")
+        assert crossing("critical", 85.0, lines) == ("critical_high", "critical")
+
+    def test_high_critical_high_high_then_rearmed_notifies_twice(self):
+        """Stored as a delivered send would: the band once it notifies."""
+        state: str | None = None
+        sent: list[str] = []
+        for level in (80.0, 95.0, 85.0, 80.0, 70.0):
+            band, state = crossing(state, level, HOLDING)
+            if band is not None:
+                sent.append(band)
+                state = band
+        assert (sent, state) == (["high", "critical_high"], None)
+
+        band, _state = crossing(state, 80.0, HOLDING)
+        assert band == "high"

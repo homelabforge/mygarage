@@ -429,7 +429,13 @@ async def test_a_parameter_registered_as_mph_moves_to_kmh_with_its_lines(
     compared in the stored unit, so they scale with it, unrounded."""
     await fresh_params("SPEED")
     db_session.add(
-        LiveLinkParameter(param_key="SPEED", unit="mph", param_class="speed", warning_max=80.0)
+        LiveLinkParameter(
+            param_key="SPEED",
+            unit="mph",
+            param_class="speed",
+            warning_max=80.0,
+            critical_max=100.0,
+        )
     )
     _vin, device, _token = await _linked(db_session, make_livelink_vehicle, "t3line")
     device_id = device.device_id
@@ -439,6 +445,7 @@ async def test_a_parameter_registered_as_mph_moves_to_kmh_with_its_lines(
     param = await _param(db_session, "SPEED")
     assert param.unit == "km/h"
     assert param.warning_max == pytest.approx(80 * 1.609344)
+    assert param.critical_max == pytest.approx(100 * 1.609344)
     assert param.warning_min is None
     assert param.critical_min is None
     assert await _values(db_session, device_id, "SPEED") == [pytest.approx(KMH_50_MPH)]

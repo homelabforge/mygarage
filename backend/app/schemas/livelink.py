@@ -338,7 +338,7 @@ class LiveLinkParameterUpdate(BaseModel):
     icon: str | None = Field(
         default=None, max_length=ICON_MAX_LENGTH, description="Icon identifier for frontend"
     )
-    # The three alert lines: an explicit null switches a line off, an omitted
+    # The four alert lines: an explicit null switches a line off, an omitted
     # field leaves it as it is. Not NaN or infinity: NaN is a line no value
     # ever crosses. Lines are compared in the stored unit, so they're in it too.
     warning_min: float | None = Field(
@@ -366,6 +366,15 @@ class LiveLinkParameterUpdate(BaseModel):
         ),
         allow_inf_nan=False,
     )
+    critical_max: float | None = Field(
+        default=None,
+        description=(
+            "Urgent alert if value exceeds; must sit above warning_max. In the "
+            "reading's canonical metric unit (°C, km/h, kPa, km); a raw-unit "
+            "reading in its own unit"
+        ),
+        allow_inf_nan=False,
+    )
     display_order: int | None = Field(default=None, description="Gauge display order", ge=0)
     show_on_dashboard: bool | None = Field(default=None, description="Show in live gauges")
     archive_only: bool | None = Field(default=None, description="Hide from default views")
@@ -388,6 +397,7 @@ class LiveLinkParameterResponse(LiveLinkParameterBase):
     warning_min: float | None
     critical_min: float | None
     warning_max: float | None
+    critical_max: float | None
     display_order: int
     show_on_dashboard: bool
     archive_only: bool

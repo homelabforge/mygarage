@@ -8,7 +8,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -597,12 +597,17 @@ async def get_parameter(
 _BOUNDED_PERCENT_CLASSES = frozenset({"percentage", "power_factor", "propane", "battery"})
 
 
+#: The alert lines an update can set, as named on the model and the schema.
+_ALERT_LINES = ("warning_min", "critical_min", "warning_max", "critical_max")
+
+
 def _check_alert_lines(param: LiveLinkParameter, lines: dict[str, float | None]) -> None:
     """Refuse lines no value could sensibly cross. Raises 422.
 
-    A fill-like percentage's lines stay within 0 to 100, and the critical line
-    sits below the low one, taking whichever of the two this update leaves
-    stored.
+    A fill-like percentage's lines stay within 0 to 100. Each critical line
+    sits past its warning one: critical_min below warning_min, critical_max
+    above warning_max, taking whichever of each pair this update leaves
+    stored. NaN and infinity never get here: the schema refuses them.
     """
     if param.unit == "%" and param.param_class in _BOUNDED_PERCENT_CLASSES:
         for name, line in lines.items():
@@ -612,6 +617,10 @@ def _check_alert_lines(param: LiveLinkParameter, lines: dict[str, float | None])
     critical = lines.get("critical_min", param.critical_min)
     if low is not None and critical is not None and critical >= low:
         raise HTTPException(status_code=422, detail="critical_min must be below warning_min")
+    high = lines.get("warning_max", param.warning_max)
+    critical_high = lines.get("critical_max", param.critical_max)
+    if high is not None and critical_high is not None and critical_high <= high:
+        raise HTTPException(status_code=422, detail="critical_max must be above warning_max")
 
 
 @router.put("/parameters/{param_key}", response_model=LiveLinkParameterResponse)
@@ -643,11 +652,19 @@ async def update_parameter(
         param.icon = updates.icon
     # An explicit null switches a line off; an omitted one stays as it is.
     lines = {
-        name: getattr(updates, name)
-        for name in ("warning_min", "critical_min", "warning_max")
-        if name in updates.model_fields_set
+        name: getattr(updates, name) for name in _ALERT_LINES if name in updates.model_fields_set
     }
     _check_alert_lines(param, lines)
+    if any(getattr(param, name) != line for name, line in lines.items()):
+        # A send that's out was decided on the old lines: without its hold its
+        # result lands nowhere, and the new lines aren't held back by it. An
+        # UPDATE, not an attribute write: an ingest may have committed a hold
+        # since this row was loaded, and None over a loaded None writes nothing.
+        await db.execute(
+            update(LiveLinkParameter)
+            .where(LiveLinkParameter.id == param.id)
+            .values(alert_retry_at=None)
+        )
     for name, line in lines.items():
         setattr(param, name, line)
     if updates.display_order is not None:

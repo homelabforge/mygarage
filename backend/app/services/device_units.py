@@ -43,7 +43,7 @@ MAX_KEYS_PER_DEVICE = 512
 _LEGACY_KEPT_WARNED: set[tuple[str, str]] = set()
 
 #: The alert lines on a parameter row, all compared in its stored unit.
-_LINE_FIELDS = ("warning_min", "warning_max", "critical_min")
+_LINE_FIELDS = ("warning_min", "warning_max", "critical_min", "critical_max")
 
 
 class DeviceUnitService:
