@@ -483,7 +483,7 @@
       "propane": "Propano",
       "fresh_water": "Água limpa",
       "grey_water": "Água cinza",
-      "black_water": "Água negra"
+      "black_water": "Águas negras"
     },
     "noSensors": "Nenhum sensor ainda.",
     "renameSensor": "Renomear {{name}}",

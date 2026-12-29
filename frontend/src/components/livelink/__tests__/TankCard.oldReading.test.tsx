@@ -59,7 +59,7 @@ const card = (values: TelemetryLatestValue[]) => (
 
 const tank = (): HTMLElement => screen.getByRole('img')
 const fill = (container: HTMLElement): Element | null => container.querySelector('rect[clip-path]')
-const OLD_LABEL = 'Level 40%, not measured since about 1 hour ago'
+const OLD_LABEL = 'Level 40%, last measured about 1 hour ago'
 
 beforeEach(() => {
   // The browser's clock only words the age; it never decides the marker.

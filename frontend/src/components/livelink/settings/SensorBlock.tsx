@@ -7,7 +7,7 @@ import { Check, Pencil, SlidersHorizontal, Trash2 } from 'lucide-react'
 import { Button, IconButton, Input, Select, useConfirm } from '@/components/ui'
 import { useCanManageInstance } from '@/hooks/useCanManageInstance'
 import { livelinkService } from '@/services/livelinkService'
-import type { DeviceReadingsResponse, LiveLinkDevice, TankContents } from '@/types/livelink'
+import type { DeviceReadingsResponse, LiveLinkDevice, LiveLinkDeviceUpdate } from '@/types/livelink'
 import type { PresetInfo } from '@/types/livelinkTopicMap'
 import type { Vehicle } from '@/types/vehicle'
 import { getActionErrorMessage } from '@/utils/httpErrorHandler'
@@ -36,7 +36,7 @@ interface Props {
   onChanged: () => void
 }
 
-type Change = { vin?: string; label?: string; tank_contents?: TankContents }
+type Change = Pick<LiveLinkDeviceUpdate, 'vin' | 'label' | 'tank_contents'>
 
 export default function SensorBlock({ device, preset, vehicles, onChanged }: Props): ReactElement {
   const { t } = useTranslation('settings')
@@ -51,6 +51,16 @@ export default function SensorBlock({ device, preset, vehicles, onChanged }: Pro
   const [label, setLabel] = useState(device.label ?? '')
   const [showMappings, setShowMappings] = useState(false)
   const [busy, setBusy] = useState(false)
+  // What the select shows. A saved pick holds until the drawer's reload brings
+  // the device back, so it doesn't snap back to the old contents meanwhile.
+  const [contents, setContents] = useState(device.tank_contents)
+  // A new device (the drawer's reload, or another sensor) says what the server
+  // holds. Same adjust-on-prop pattern as SensorAlerts: no stale render.
+  const [seenDevice, setSeenDevice] = useState(device)
+  if (device !== seenDevice) {
+    setSeenDevice(device)
+    setContents(device.tank_contents)
+  }
 
   const loadReadings = useCallback(async (): Promise<void> => {
     setReadingsFailed(false)
@@ -69,6 +79,7 @@ export default function SensorBlock({ device, preset, vehicles, onChanged }: Pro
     setBusy(true)
     try {
       await livelinkService.updateDevice(device.device_id, change)
+      if (change.tank_contents) setContents(change.tank_contents)
       setRenaming(false)
       onChanged()
       // A rename renames the readings too (server side), a link change
@@ -193,7 +204,7 @@ export default function SensorBlock({ device, preset, vehicles, onChanged }: Pro
             aria-label={t('integrations.tankContentsFor', { name })}
             aria-describedby={`${idBase}-contents-hint`}
             size="sm"
-            value={device.tank_contents ?? preset.default_contents ?? ''}
+            value={contents ?? preset.default_contents ?? ''}
             disabled={busy}
             onChange={(e) => {
               const picked = offeredContents(offered, e.target.value)

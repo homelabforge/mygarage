@@ -9,7 +9,7 @@ import { livelinkService } from '@/services/livelinkService'
 import type { DeviceReading, LiveLinkParameterUpdate } from '@/types/livelink'
 import { parseDecimalInput, toInputText } from '@/utils/decimalInput'
 import { getActionErrorMessage } from '@/utils/httpErrorHandler'
-import { sensorReadingName } from '@/utils/sensorReadings'
+import { sensorReadingName, type Translate } from '@/utils/sensorReadings'
 import { getParamDisplayName } from '@/utils/telemetryUnits'
 
 /**
@@ -34,8 +34,6 @@ const FIELD = {
   high: 'warning_max',
   critical_high: 'critical_max',
 } as const satisfies Record<Line, keyof DeviceReading & keyof LiveLinkParameterUpdate>
-
-type Translate = (key: string) => string
 
 /** A line's name beside its field. Literal keys, so the i18n gate sees each one. */
 function lineName(line: Line, t: Translate): string {

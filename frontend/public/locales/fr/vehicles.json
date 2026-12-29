@@ -876,7 +876,7 @@
     "tankLow": "Bas",
     "tankCritical": "Critique",
     "tankHigh": "Élevé",
-    "tankOld": "Relevé ancien",
+    "tankOld": "Ancien relevé",
     "lastReading": "Dernier relevé {{age}}"
   },
   "noteList": {

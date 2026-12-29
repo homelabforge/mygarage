@@ -879,7 +879,7 @@
     "tankLevelLow": "Level {{level}}%, low",
     "tankLevelCritical": "Level {{level}}%, critical",
     "tankLevelHigh": "Level {{level}}%, high",
-    "tankLevelOld": "Level {{level}}%, not measured since {{age}}",
+    "tankLevelOld": "Level {{level}}%, last measured {{age}}",
     "tankLow": "Low",
     "tankCritical": "Critical",
     "tankHigh": "High",

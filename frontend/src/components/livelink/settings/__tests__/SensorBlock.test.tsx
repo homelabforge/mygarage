@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { ReactNode } from 'react'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { toast } from 'sonner'
 import type { LiveLinkDevice } from '@/types/livelink'
 import type { PresetInfo } from '@/types/livelinkTopicMap'
 import settingsEn from '../../../../locales/en/settings.json'
@@ -75,12 +76,14 @@ const sensor = (overrides: Partial<LiveLinkDevice> = {}): LiveLinkDevice =>
     ...overrides,
   }) as unknown as LiveLinkDevice
 
+const block = (device: LiveLinkDevice, preset: PresetInfo, onChanged: () => void) => (
+  <SensorBlock device={device} preset={preset} vehicles={[VEHICLE as never]} onChanged={onChanged} />
+)
+
 const renderBlock = (device = sensor(), preset = PRESET) => {
   const onChanged = vi.fn()
-  render(<SensorBlock device={device} preset={preset} vehicles={[VEHICLE as never]} onChanged={onChanged} />, {
-    wrapper: withConfirm,
-  })
-  return { onChanged }
+  const view = render(block(device, preset, onChanged), { wrapper: withConfirm })
+  return { onChanged, rerender: (next: LiveLinkDevice) => view.rerender(block(next, preset, onChanged)) }
 }
 
 const contentsPicker = (): HTMLElement | null => screen.queryByRole('combobox', { name: 'integrations.tankContentsFor' })
@@ -244,6 +247,45 @@ describe('SensorBlock', () => {
     await waitFor(() => expect(svc.getDeviceReadings).toHaveBeenCalledTimes(2))
   })
 
+  it('keeps showing the new contents once the PUT succeeds, before the drawer reloads the device', async () => {
+    // The device prop still says propane until the drawer's own reload lands.
+    renderBlock()
+    const picker = await screen.findByRole('combobox', { name: 'integrations.tankContentsFor' })
+
+    fireEvent.change(picker, { target: { value: 'black_water' } })
+
+    await waitFor(() => expect(svc.getDeviceReadings).toHaveBeenCalledTimes(2))
+    expect(picker).toHaveValue('black_water')
+  })
+
+  it('shows what a reloaded device says, over what was picked (guard)', async () => {
+    // Guard: passes before the held value existed, when the select read the device alone.
+    // It pins the re-seed; the test above it is its pair.
+    const { rerender } = renderBlock()
+    const picker = await screen.findByRole('combobox', { name: 'integrations.tankContentsFor' })
+    fireEvent.change(picker, { target: { value: 'black_water' } })
+    await waitFor(() => expect(svc.getDeviceReadings).toHaveBeenCalledTimes(2))
+
+    rerender(sensor({ tank_contents: 'fresh_water' }))
+
+    expect(contentsPicker()).toHaveValue('fresh_water')
+  })
+
+  it("stays on the server's contents when the PUT fails, and reloads nothing (guard)", async () => {
+    // Guard: passes before the held value existed. It pins that the held value
+    // only moves on success; the test above it is its pair.
+    svc.updateDevice.mockRejectedValue(new Error('boom'))
+    const { onChanged } = renderBlock()
+    const picker = await screen.findByRole('combobox', { name: 'integrations.tankContentsFor' })
+
+    fireEvent.change(picker, { target: { value: 'grey_water' } })
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalled())
+    expect(picker).toHaveValue('propane')
+    expect(onChanged).not.toHaveBeenCalled()
+    expect(svc.getDeviceReadings).toHaveBeenCalledTimes(1)
+  })
+
   it('shows what the server says the tank holds', async () => {
     renderBlock(sensor({ tank_contents: 'black_water' }))
 
@@ -251,14 +293,14 @@ describe('SensorBlock', () => {
   })
 
   it.each([
-    [true, 'local', true],
-    [true, 'oidc', true],
+    [true, 'local', true, ''],
+    [true, 'oidc', true, ''],
     // Sign-in off: the server takes everyone as admin.
-    [false, 'none', true],
+    [false, 'none', true, ''],
     // The two non-admin rows pass on main too; the three above are their pair.
-    [false, 'local', false],
-    [false, 'oidc', false],
-  ])('offers the contents only to an admin (isAdmin=%s, auth %s: %s)', async (isAdmin, authMode, shown) => {
+    [false, 'local', false, ' (guard)'],
+    [false, 'oidc', false, ' (guard)'],
+  ])('offers the contents only to an admin (isAdmin=%s, auth %s: %s)%s', async (isAdmin, authMode, shown) => {
     auth.isAdmin = isAdmin
     auth.authMode = authMode
     renderBlock()

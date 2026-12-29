@@ -14,6 +14,7 @@ import {
   sensorReadingName,
   tankContent,
   tankLevelTone,
+  type Translate,
 } from '@/utils/sensorReadings'
 import { getParamDisplayName } from '@/utils/telemetryUnits'
 import type { UnitFormat } from '@/utils/unitFormat'
@@ -35,8 +36,6 @@ import TankGraphic, { type TankShape } from './TankGraphic'
  * colour, so colour alone cannot carry it. A level that hasn't been measured
  * since (`levelIsOld`) is drawn muted and says so instead.
  */
-
-type Translate = (key: string, options?: Record<string, unknown>) => string
 
 /** Which picture each contents gets. Keyed by the generated union, so a new value fails tsc here. */
 const TANK_SHAPE: Record<TankContents, TankShape> = {

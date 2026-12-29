@@ -19,7 +19,8 @@ export interface ReadingShownAs {
   max_value?: number | null
 }
 
-type Translate = (key: string, options?: Record<string, unknown>) => string
+/** The `t` these helpers take, and the components beside them share. */
+export type Translate = (key: string, options?: Record<string, unknown>) => string
 
 /** Which alert line a reading is past, as the server works it out. */
 type AlertBand = TelemetryLatestValue['alert_band']

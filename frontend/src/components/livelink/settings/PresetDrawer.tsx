@@ -69,7 +69,8 @@ export default function PresetDrawer({ open, tab, onClose, onChanged }: Props): 
   }, [open, load])
 
   const changed = (): void => {
-    void loadSensors()
+    // A failed reload reads like a failed load: the same message and Retry.
+    loadSensors().catch(() => setLoadFailed(true))
     onChanged()
   }
 

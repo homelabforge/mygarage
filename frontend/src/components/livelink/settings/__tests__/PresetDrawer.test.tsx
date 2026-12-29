@@ -8,8 +8,21 @@ vi.mock('@/services/vehicleService', () => ({
   vehicleService: { list: () => Promise.resolve({ vehicles: [], total: 0 }) },
 }))
 vi.mock('../SensorBlock', () => ({
-  default: ({ device, preset }: { device: { label: string }; preset?: { name: string } }) => (
-    <p data-preset={preset?.name}>block {device.label}</p>
+  default: ({
+    device,
+    preset,
+    onChanged,
+  }: {
+    device: { label: string }
+    preset?: { name: string }
+    onChanged: () => void
+  }) => (
+    <>
+      <p data-preset={preset?.name}>block {device.label}</p>
+      <button type="button" onClick={onChanged}>
+        change {device.label}
+      </button>
+    </>
   ),
 }))
 vi.mock('../SensorForm', () => ({
@@ -86,6 +99,17 @@ describe('PresetDrawer', () => {
       'block Rear tank',
       'block Spare tank',
     ])
+  })
+
+  it('says so when the sensors fail to reload after a change, as when they fail to load', async () => {
+    render(<PresetDrawer open tab={TAB} onClose={vi.fn()} onChanged={vi.fn()} />)
+    await screen.findByText('block Front tank')
+    svc.getDevices.mockRejectedValue(new Error('boom'))
+
+    fireEvent.click(screen.getByRole('button', { name: 'change Front tank' }))
+
+    expect(await screen.findByText('integrations.settingsLoadError')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'common:retry' })).toBeInTheDocument()
   })
 
   it('says so when there are no sensors yet', async () => {
