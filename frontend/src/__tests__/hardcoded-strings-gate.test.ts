@@ -65,6 +65,15 @@ describe('validate-hardcoded-strings: JSX text beside an {expression}', () => {
     expect(scan('const m = { a: 1 } as Record<string, number>;\n')).toEqual([])
   })
 
+  it('a tag whose > ends the line is still a tag after "satisfies Name" or "as Name"', () => {
+    // What follows the `>` can't tell them apart here: a newline follows a
+    // generic's `>` and a wrapped tag's alike. Only the parse can.
+    expect(scan('<p>{name} satisfies Owner<b>\n{suffix}</b></p>\n')).toEqual(['satisfies Owner'])
+    expect(scan('<p>{name} as Owner<b>\n{suffix}</b></p>\n')).toEqual(['as Owner'])
+    // Guard: a type that wraps the same way is still a type.
+    expect(scan('const m = {\n  a: 1,\n} satisfies Record<\n  string,\n  number\n>\n')).toEqual([])
+  })
+
   it('a one-line segment beside a brace honours i18n-exempt only on its line or the one above', () => {
     // It got the multiline scanner's 200-character look-back, so a marker three lines up hid it.
     expect(scan('// i18n-exempt\n<b>Brand</b>\n<i>x</i>\n<span>Est. {x} Left</span>\n')).toEqual(['Est.', 'Left'])
