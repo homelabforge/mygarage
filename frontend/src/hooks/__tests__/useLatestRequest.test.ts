@@ -43,6 +43,28 @@ describe('useLatestRequest', () => {
     expect(isLatest()).toBe(false)
   })
 
+  it('says whether the newest request was still out when it drops them', async () => {
+    const { result } = renderHook(() => useLatestRequest())
+    const out = deferred<string>()
+    result.current.begin(out.promise)
+
+    expect(result.current.dropAll()).toBe(true)
+
+    const answered = deferred<string>()
+    result.current.begin(answered.promise)
+    answered.resolve('done')
+    await answered.promise
+    expect(result.current.dropAll()).toBe(false)
+  })
+
+  it("doesn't count an older request still out, or one begun without its promise, as pending", () => {
+    const { result } = renderHook(() => useLatestRequest())
+    result.current.begin(deferred<string>().promise)
+    result.current.begin()
+
+    expect(result.current.dropAll()).toBe(false)
+  })
+
   it('hands back the same handle every render, so it can sit in hook deps', () => {
     const { result, rerender } = renderHook(() => useLatestRequest())
     const first = result.current

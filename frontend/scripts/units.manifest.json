@@ -2369,8 +2369,8 @@
     {
       "path": "src/components/livelink/settings/PresetDrawer.tsx",
       "disposition": "no unit behaviour",
-      "digest": "9cecd9c65fc0f29575d8297a6116d0150d24445774a8fe8f8391e54b81f7ebaf",
-      "reason": "no unit behaviour: a preset's drawer (2026-09-22, Plan 3 Task 6). Lists the preset's sensors as SensorBlocks and hosts SensorForm; renders only the preset's description text. No value, no unit. 2026-09-22 (dev review): sensors listed in the order they were added. No unit behaviour. 2026-10-25 (b6 T10): the description comes from presetText.ts, falling back to the server text. No unit behaviour. 2026-11-01 (b12 T2): accent text moves off the base accent so it stays readable in light mode (G2a-31): one accent text class to text-(--accent-fg). Class names only; no unit behaviour. 2026-12-29 (tank contents review): a failed sensor reload after a change shows the drawer's load error. No unit behaviour. 2026-12-29 (T4): only the newest sensor reload lands. No unit behaviour. 2026-12-29 (cleanup): a sensor's save hands back the device the PUT answered with, which is swapped into the list in place of a reload; adding or removing a sensor still reloads. No unit behaviour. 2026-12-29 (cleanup): the sensor reload's request counter moves into the shared useLatestRequest hook. Same newest-reload-wins rule; no unit behaviour."
+      "digest": "0250d9ae93fc91fe38a4e6e13684fb1bbaac210d0fdb1a38993d913f1ba96782",
+      "reason": "no unit behaviour: a preset's drawer (2026-09-22, Plan 3 Task 6). Lists the preset's sensors as SensorBlocks and hosts SensorForm; renders only the preset's description text. No value, no unit. 2026-09-22 (dev review): sensors listed in the order they were added. No unit behaviour. 2026-10-25 (b6 T10): the description comes from presetText.ts, falling back to the server text. No unit behaviour. 2026-11-01 (b12 T2): accent text moves off the base accent so it stays readable in light mode (G2a-31): one accent text class to text-(--accent-fg). Class names only; no unit behaviour. 2026-12-29 (tank contents review): a failed sensor reload after a change shows the drawer's load error. No unit behaviour. 2026-12-29 (T4): only the newest sensor reload lands. No unit behaviour. 2026-12-29 (cleanup): a sensor's save hands back the device the PUT answered with, which is swapped into the list in place of a reload; adding or removing a sensor still reloads. No unit behaviour. 2026-12-29 (cleanup): the sensor reload's request counter moves into the shared useLatestRequest hook. Same newest-reload-wins rule; no unit behaviour. 2026-12-29 (review fix): a save that lands while a reload is out drops that reload and starts a fresh one, so the old answer can't put the saved device back. No unit behaviour."
     },
     {
       "path": "src/components/livelink/settings/SensorAlerts.tsx",
@@ -3904,8 +3904,8 @@
     {
       "path": "src/hooks/useLatestRequest.ts",
       "disposition": "no unit behaviour",
-      "digest": "3d06fe10cb6947997fd59bdb36051af3381555ec8c7e2ac371e9ab9ecd09cdf6",
-      "reason": "2026-12-29 (cleanup): new. Read in full: a generic hook that numbers a component's requests so only the newest touches state (begin, and dropAll for cleanups), used by PresetDrawer, Analytics and VendorSearch. A counter only; no quantity and names no unit."
+      "digest": "21cec6ab266e2950ec5eb59066a66423dff01303e6adcd9a12f646e264927eec",
+      "reason": "2026-12-29 (cleanup): new. Read in full: a generic hook that numbers a component's requests so only the newest touches state (begin, and dropAll for cleanups), used by PresetDrawer, Analytics and VendorSearch. A counter only; no quantity and names no unit. 2026-12-29 (review fix): begin can take the request's promise so it counts as pending until it settles, and dropAll says whether the newest one was. Still a counter only; no quantity or unit."
     },
     {
       "path": "src/hooks/useMarkCarry.ts",

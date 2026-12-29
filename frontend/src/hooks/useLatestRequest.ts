@@ -1,10 +1,17 @@
 import { useMemo, useRef } from 'react'
 
 export interface LatestRequest {
-  /** Number a new request. The check it returns stays true until a newer one begins or `dropAll` runs. */
-  begin: () => () => boolean
-  /** Make every request still out stale, as leaving the page or a new query does. */
-  dropAll: () => void
+  /**
+   * Number a new request. The check it returns stays true until a newer one
+   * begins or `dropAll` runs. Pass the request itself and it counts as pending
+   * until it settles.
+   */
+  begin: (request?: Promise<unknown>) => () => boolean
+  /**
+   * Make every request still out stale, as leaving the page or a new query
+   * does. Says whether the newest one was still pending.
+   */
+  dropAll: () => boolean
 }
 
 /**
@@ -17,14 +24,24 @@ export interface LatestRequest {
  */
 export function useLatestRequest(): LatestRequest {
   const counter = useRef(0)
+  const pending = useRef(new Set<number>())
   return useMemo(
     () => ({
-      begin: () => {
+      begin: (request?: Promise<unknown>) => {
         const id = ++counter.current
+        if (request) {
+          pending.current.add(id)
+          const settled = (): void => {
+            pending.current.delete(id)
+          }
+          void request.then(settled, settled)
+        }
         return () => id === counter.current
       },
       dropAll: () => {
+        const newestPending = pending.current.has(counter.current)
         counter.current += 1
+        return newestPending
       },
     }),
     [],

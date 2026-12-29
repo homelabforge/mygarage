@@ -46,6 +46,8 @@ const deviceList = (...devices: ReturnType<typeof device>[]) => ({ total: device
 
 beforeEach(() => {
   vi.clearAllMocks()
+  // Reset, not just cleared: a failing test can leave a queued answer behind.
+  svc.getDevices.mockReset()
   svc.listPresets.mockResolvedValue([PRESET])
   svc.getDevices.mockResolvedValue({
     total: 3,
@@ -121,6 +123,43 @@ describe('PresetDrawer', () => {
     expect(svc.getDevices).toHaveBeenCalledTimes(1)
     // The card behind the drawer still refetches its strip.
     expect(onChanged).toHaveBeenCalled()
+  })
+
+  it("reloads again when a save lands while an add's reload is out, so it keeps both", async () => {
+    // The add's reload was answered before the save, so it still has the old label.
+    render(<PresetDrawer open tab={TAB} onClose={vi.fn()} onChanged={vi.fn()} />)
+    await screen.findByText('block Front tank')
+    const addReload = deferred<ReturnType<typeof deviceList>>()
+    const freshReload = deferred<ReturnType<typeof deviceList>>()
+    svc.getDevices.mockReturnValueOnce(addReload.promise).mockReturnValueOnce(freshReload.promise)
+    fireEvent.click(screen.getByRole('button', { name: 'integrations.addSensor' }))
+    fireEvent.click(screen.getByRole('button', { name: 'submit-sensor' }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'save Front tank' }))
+    await act(async () => {
+      addReload.resolve(
+        deviceList(
+          device('mopeka-t1', 'Front tank', 'mopeka'),
+          device('mopeka-t2', 'Rear tank', 'mopeka'),
+          device('mopeka-t3', 'Spare tank', 'mopeka'),
+        ),
+      )
+    })
+
+    expect(screen.getByText('block Grey tank')).toBeInTheDocument()
+    expect(screen.queryByText('block Front tank')).not.toBeInTheDocument()
+    await act(async () => {
+      freshReload.resolve(
+        deviceList(
+          device('mopeka-t1', 'Grey tank', 'mopeka'),
+          device('mopeka-t2', 'Rear tank', 'mopeka'),
+          device('mopeka-t3', 'Spare tank', 'mopeka'),
+        ),
+      )
+    })
+    expect(screen.getByText('block Grey tank')).toBeInTheDocument()
+    expect(screen.getByText('block Spare tank')).toBeInTheDocument()
+    expect(svc.getDevices).toHaveBeenCalledTimes(3)
   })
 
   it('says so when the sensors fail to reload after a removal, as when they fail to load', async () => {

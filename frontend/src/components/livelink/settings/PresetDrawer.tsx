@@ -43,8 +43,9 @@ export default function PresetDrawer({ open, tab, onClose, onChanged }: Props): 
   const latestSensors = useLatestRequest()
 
   const loadSensors = useCallback(async (): Promise<void> => {
-    const isLatest = latestSensors.begin()
-    const list = await livelinkService.getDevices().catch((error: unknown) => {
+    const request = livelinkService.getDevices()
+    const isLatest = latestSensors.begin(request)
+    const list = await request.catch((error: unknown) => {
       // A stale failure says nothing about the newer reload's sensors.
       if (isLatest()) throw error
       return null
@@ -84,7 +85,10 @@ export default function PresetDrawer({ open, tab, onClose, onChanged }: Props): 
   const changed = (updated?: LiveLinkDevice): void => {
     if (updated) {
       setSensors((current) => current?.map((d) => (d.device_id === updated.device_id ? updated : d)) ?? null)
-    } else {
+    }
+    // A reload still out was answered before this save and would put the old
+    // device back, so it's dropped and a fresh one carries both changes.
+    if (!updated || latestSensors.dropAll()) {
       // A failed reload reads like a failed load: the same message and Retry.
       loadSensors().catch(() => setLoadFailed(true))
     }
