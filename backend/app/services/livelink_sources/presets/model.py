@@ -4,20 +4,14 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 
-if TYPE_CHECKING:
-    from app.services.livelink_sources.presets.contents import TankContents
+from app.constants.livelink_vocab import TankContents
 
 #: How the Live tab and the settings drawer show a reading's value.
 #: `value` goes through the unit adapter; `boolean` reads Yes or No; `count` is
 #: a whole number; `of_max` is "3 of 3" against `PresetReading.max_value`.
 ReadingFormat = Literal["value", "boolean", "count", "of_max"]
-
-#: An alert line Settings can offer on a reading: `low` is `warning_min`,
-#: `critical` is `critical_min` below it, `high` is `warning_max`, and
-#: `critical_high` is `critical_max` above it.
-AlertLine = Literal["low", "critical", "high", "critical_high"]
 
 
 @dataclass(frozen=True)

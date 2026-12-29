@@ -23,6 +23,7 @@ from fastapi import HTTPException
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.constants.livelink_vocab import TankContents
 from app.models.livelink_device import LiveLinkDevice
 from app.models.livelink_parameter import DISPLAY_NAME_MAX_LENGTH, LiveLinkParameter
 from app.models.livelink_topic_map import LiveLinkTopicMap
@@ -37,7 +38,6 @@ from app.services.livelink_sources.presets import PRESETS, Preset, PresetReading
 from app.services.livelink_sources.presets.contents import (
     CONTENTS,
     ReadingLines,
-    TankContents,
     effective_contents,
     reading_lines,
 )

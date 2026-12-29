@@ -7,9 +7,9 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
 
+from app.constants.livelink_vocab import TankContents
 from app.schemas._nullability import reject_null
 from app.schemas.livelink import DEVICE_ID_PATTERN
-from app.services.livelink_sources.presets.contents import TankContents
 from app.utils.lenient_vocab import LenientVocab, lenient_reader
 
 TopicMapRole = Literal["telemetry", "status"]
@@ -146,11 +146,11 @@ class PresetInfo(BaseModel):
     description: str
     kind: str
     readings: list[PresetReadingInfo]
-    contents: list[str] = Field(
+    contents: list[TankContents] = Field(
         default_factory=list,
         description="What a sensor's tank may hold, in the order offered. Empty when it doesn't say",
     )
-    default_contents: str | None = Field(
+    default_contents: TankContents | None = Field(
         default=None, description="What a new sensor holds unless told otherwise"
     )
 

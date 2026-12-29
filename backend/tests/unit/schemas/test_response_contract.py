@@ -726,6 +726,14 @@ COMPUTED_VOCAB: dict[tuple[str, str], tuple[str, str]] = {
         "app.services.maintenance_service._plan_item",
         "two rules, or the engine's own data-gap reason (`_DATA_GAP_REASONS`)",
     ),
+    ("PresetInfo", "contents"): (
+        "app.routes.livelink_admin.list_presets",
+        "the code preset's typed contents tuple, else empty",
+    ),
+    ("PresetInfo", "default_contents"): (
+        "app.routes.livelink_admin.list_presets",
+        "the code preset's typed default, else None",
+    ),
     ("PolicyHistoryEntry", "status"): (
         "app.services.insurance_service.InsuranceService.history",
         "copies the computed InsurancePolicyResponse.status",
@@ -1009,7 +1017,9 @@ def test_the_recall_resolved_via_reads_leniently():
 
 def test_the_tank_contents_reads_leniently():
     """livelink_devices.tank_contents has no CHECK, so a value a downgrade or
-    a hand edit left there reads as null instead of a 500 (R1-F6)."""
+    a hand edit left there can't 500 the response (R1-F6). The routes serve
+    the preset's default for it (`effective_contents`); this reader is the
+    backstop behind them."""
     by_name = {model.__name__: model for model in RESPONSE_MODELS}
     for model in ("LiveSensor", "LiveLinkDeviceResponse"):
         info = by_name[model].model_fields["tank_contents"]

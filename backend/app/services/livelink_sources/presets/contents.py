@@ -16,15 +16,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
-from app.services.livelink_sources.presets.model import AlertLine
+from app.constants.livelink_vocab import AlertLine, TankContents
 from app.utils.lenient_vocab import warn_once
 from app.utils.logging_utils import sanitize_for_log
 
 if TYPE_CHECKING:
     from app.models.livelink_device import LiveLinkDevice
     from app.services.livelink_sources.presets.model import Preset, PresetReading
-
-TankContents = Literal["propane", "fresh_water", "grey_water", "black_water"]
 
 #: A supply warns as it empties, a holding tank as it fills.
 ContentsKind = Literal["supply", "holding"]

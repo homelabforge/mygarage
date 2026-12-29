@@ -89,7 +89,8 @@ class LiveSensor(BaseModel):
         default=None,
         description=(
             "What the tank holds, which picks its picture and its level's alert "
-            "lines. A sensor stored with none reads as its preset's default."
+            "lines. A sensor stored with none, or with a value this version doesn't "
+            "know, reads as its preset's default."
         ),
     )
     readings: list[LiveSensorReading] = Field(

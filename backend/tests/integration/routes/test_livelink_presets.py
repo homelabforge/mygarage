@@ -1153,6 +1153,12 @@ async def test_an_owner_who_is_not_an_admin_cannot_change_the_contents(
     assert resp.status_code == 403, resp.text
     assert await _stored_contents(db_session, device_id) == "propane"
     assert await _lines(db_session, f"PROPANE_T{n}_LEVEL_PCT") == STARTING_LINES["propane"]
+    device = (
+        await db_session.execute(
+            select(LiveLinkDevice).where(LiveLinkDevice.device_id == device_id)
+        )
+    ).scalar_one()
+    assert device.label == "Front tank"
 
 
 @pytest.mark.asyncio
@@ -1366,22 +1372,29 @@ async def test_each_kind_takes_its_own_lines(client, auth_headers, db_session, n
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("contents", "body"),
+    ("contents", "seed"),
     [
-        pytest.param("grey_water", {"warning_min": None, "critical_min": None}, id="holding"),
-        pytest.param("propane", {"warning_max": None, "critical_max": None}, id="supply"),
+        pytest.param("grey_water", {"warning_min": 30.0, "critical_min": 12.0}, id="holding"),
+        pytest.param("propane", {"warning_max": 70.0, "critical_max": 85.0}, id="supply"),
     ],
 )
 async def test_clearing_a_line_off_the_kind_is_allowed(
-    client, auth_headers, db_session, no_reload, contents, body
+    client, auth_headers, db_session, no_reload, contents, seed
 ):
     """Regression guard: a null only switches a line off, and that is always
-    allowed. Paired with the refusals above, which fail on main."""
+    allowed, so a pair a sensor kept from before (a backup, a hand edit) can
+    still be cleared. Paired with the refusals above, which fail on main."""
     _device_id, n = await _sensor(client, auth_headers, db_session, contents=contents)
+    key = f"PROPANE_T{n}_LEVEL_PCT"
+    await _set(db_session, key, **seed)
 
-    resp = await _put_lines(client, auth_headers, f"PROPANE_T{n}_LEVEL_PCT", body)
+    resp = await _put_lines(client, auth_headers, key, dict.fromkeys(seed))
 
     assert resp.status_code == 200, resp.text
+    db_session.expire_all()
+    param = await _parameter(db_session, key)
+    assert param is not None
+    assert {name: getattr(param, name) for name in seed} == dict.fromkeys(seed)
 
 
 @pytest.mark.asyncio

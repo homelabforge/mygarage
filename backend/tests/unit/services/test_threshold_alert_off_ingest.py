@@ -28,6 +28,7 @@ import pytest_asyncio
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.constants.livelink_vocab import TankContents
 from app.models.livelink_device import LiveLinkDevice
 from app.models.livelink_parameter import LiveLinkParameter
 from app.models.livelink_topic_map import LiveLinkTopicMap
@@ -37,7 +38,6 @@ from app.services.livelink_ingest import ingest
 from app.services.livelink_sources.base import MqttEnvelope
 from app.services.livelink_sources.generic_mqtt import GenericMqttModule
 from app.services.livelink_sources.presets import PRESETS
-from app.services.livelink_sources.presets.contents import TankContents
 from app.services.livelink_sources.presets.sensors import create_sensor, delete_sensor_readings
 from app.services.livelink_sources.wican import WicanModule
 from app.services.post_commit import drain

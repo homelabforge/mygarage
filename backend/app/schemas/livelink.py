@@ -5,14 +5,13 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, BeforeValidator, Field, field_validator
 
+from app.constants.livelink_vocab import AlertLine, TankContents
 from app.models.livelink_parameter import (
     CATEGORY_MAX_LENGTH,
     DISPLAY_NAME_MAX_LENGTH,
     ICON_MAX_LENGTH,
 )
 from app.schemas._nullability import reject_null
-from app.services.livelink_sources.presets.contents import TankContents
-from app.services.livelink_sources.presets.model import AlertLine
 from app.utils.lenient_vocab import LenientVocab, lenient_reader
 
 #: The raw telemetry retention range, in days. The LiveLink settings route and
@@ -37,8 +36,9 @@ LenientECUStatus = Annotated[
     BeforeValidator(lenient_reader(ECUStatusType, fallback="unknown")),
     LenientVocab("unknown"),
 ]
-# livelink_devices.tank_contents has no CHECK, so a value this build doesn't
-# know reads as null rather than 500ing the device list.
+# livelink_devices.tank_contents has no CHECK. The routes already serve an
+# unknown value as the preset's default (`effective_contents`); this keeps one
+# that slips past them from 500ing the device list.
 LenientTankContents = Annotated[
     TankContents | None, BeforeValidator(lenient_reader(TankContents)), LenientVocab(None)
 ]

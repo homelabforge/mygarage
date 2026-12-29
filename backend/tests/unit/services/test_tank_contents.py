@@ -13,17 +13,16 @@ from typing import get_args
 
 import pytest
 
+from app.constants.livelink_vocab import AlertLine, TankContents
 from app.models.livelink_device import LiveLinkDevice
 from app.services.livelink_sources.presets import PRESETS
 from app.services.livelink_sources.presets.contents import (
     CONTENTS,
     LINE_COLUMN,
     ReadingLines,
-    TankContents,
     effective_contents,
     reading_lines,
 )
-from app.services.livelink_sources.presets.model import AlertLine
 
 MOPEKA = PRESETS["mopeka"]
 #: The same sensor with no contents setting, as another preset might be.
@@ -130,8 +129,8 @@ def test_the_fill_offers_the_lines_of_its_kind(contents, offered):
 
 @pytest.mark.parametrize("contents", list(TABLE))
 def test_the_battery_keeps_low_20_whatever_the_tank_holds(contents):
-    """Regression guard: the battery's line is static. Paired with
-    test_the_fill_offers_the_lines_of_its_kind, which fails on main."""
+    """Only the fill's lines follow the contents: the battery's Low 20 comes
+    from its own reading under every one."""
     battery = MOPEKA.reading("SENSOR_BATT_PCT")
     assert battery is not None
 
