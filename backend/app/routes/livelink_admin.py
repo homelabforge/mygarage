@@ -89,7 +89,6 @@ from app.services.livelink_sources.presets.sensors import (
     fill_key_lines,
     reading_of,
     reject_foreign_preset_key,
-    rename_sensor_parameters,
 )
 from app.services.livelink_sources.registry import default_registry
 from app.services.mqtt_subscriber import MqttNotConfiguredError, mqtt_subscriber
@@ -383,8 +382,6 @@ async def update_device(
     device = await _get_device_for_owner_or_404(db, device_id, current_user)
     if "tank_contents" in updates.model_fields_set and not acts_as_admin(current_user):
         raise HTTPException(status_code=403, detail="Only an admin can change a tank's contents")
-    # Read before `service.update_device`, which commits.
-    old_label = device.label
 
     # Relink: the target VIN must also be owned by the caller, else a user could
     # attach a device to a vehicle they don't own (cross-tenant telemetry).
@@ -404,12 +401,6 @@ async def update_device(
 
     if not device:
         raise HTTPException(status_code=404, detail=f"Device {device_id} not found")
-
-    # A preset sensor's readings are named after it ("Front tank level").
-    preset = PRESETS.get(device.preset_key or "")
-    if preset is not None and old_label and device.label != old_label:
-        await rename_sensor_parameters(db, preset, device, old_label)
-        await db.commit()
 
     return await _device_response(db, device)
 
@@ -618,27 +609,38 @@ _BOUNDED_PERCENT_CLASSES = frozenset({"percentage", "power_factor", "propane", "
 _ALERT_LINES = tuple(LINE_COLUMN.values())
 
 
+def _off_kind_line(lines: dict[str, float | None], fill: ReadingLines | None) -> str | None:
+    """The first line set on the wrong side of a preset sensor's level, if any.
+
+    A level (`fill`) only takes its kind's lines: Low and Critical for a
+    supply, High and Critical for a holding tank. Clearing one is always fine.
+    """
+    if fill is None:
+        return None
+    offered = fill.offered_columns()
+    return next(
+        (name for name, line in lines.items() if line is not None and name not in offered), None
+    )
+
+
 def _check_alert_lines(
     param: LiveLinkParameter, lines: dict[str, float | None], fill: ReadingLines | None
 ) -> None:
     """Refuse lines no value could sensibly cross. Raises 422.
 
-    A preset sensor's level (`fill`) only takes its kind's lines: Low and
-    Critical for a supply, High and Critical for a holding tank, so a form
-    loaded before a flip can't put a low line on a waste tank. Clearing one
-    is always fine. A fill-like percentage's lines stay within 0 to 100. Each
+    A preset sensor's level (`fill`) only takes its kind's lines
+    (`_off_kind_line`), so a form loaded before a flip can't put a low line on
+    a waste tank. A fill-like percentage's lines stay within 0 to 100. Each
     critical line sits past its warning one: critical_min below warning_min,
     critical_max above warning_max, taking whichever of each pair this update
     leaves stored. NaN and infinity never get here: the schema refuses them.
     """
-    if fill is not None:
-        offered = fill.offered_columns()
-        for name, line in lines.items():
-            if line is not None and name not in offered:
-                raise HTTPException(
-                    status_code=422,
-                    detail=f"This tank's level takes {' and '.join(offered)}, not {name}",
-                )
+    off_kind = _off_kind_line(lines, fill)
+    if fill is not None and off_kind is not None:
+        raise HTTPException(
+            status_code=422,
+            detail=f"This tank's level takes {' and '.join(fill.offered_columns())}, not {off_kind}",
+        )
     if param.unit == "%" and param.param_class in _BOUNDED_PERCENT_CLASSES:
         for name, line in lines.items():
             if line is not None and not 0 <= line <= 100:
@@ -700,6 +702,22 @@ async def update_parameter(
         param.archive_only = updates.archive_only
     if updates.storage_interval_seconds is not None:
         param.storage_interval_seconds = updates.storage_interval_seconds
+
+    if lines:
+        # Checked again after the write: a contents flip may have committed
+        # since the check above. Ours is in now, so the flip can't land in
+        # between any more: PostgreSQL made our UPDATE wait for its row lock,
+        # and SQLite lets no other writer in after our first write.
+        await db.flush()
+        if _off_kind_line(lines, await fill_key_lines(db, param_key)) is not None:
+            await db.rollback()
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "This tank's contents changed while its alert lines were being saved. "
+                    "Reload and try again."
+                ),
+            )
 
     await db.commit()
     await db.refresh(param)

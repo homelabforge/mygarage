@@ -88,30 +88,45 @@ class Preset:
         return f"{self.device_prefix}{index}"
 
     def split_key(self, param_key: str) -> tuple[int, str] | None:
-        """(sensor index, reading suffix) for a key of this preset's shape."""
+        """(sensor index, reading suffix) for a key this preset makes, else None.
+
+        Only the exact key `key()` gives back: `PROPANE_T01_LEVEL_PCT` would
+        read as sensor 1's level, but no sensor is made with it, so the reset
+        on a contents change would miss it while the Live tab and the line
+        check took it for the level.
+        """
         match = self._key_pattern.match(param_key)
-        return (int(match.group(1)), match.group(2)) if match else None
+        if match is None:
+            return None
+        index, suffix = int(match.group(1)), match.group(2)
+        return (index, suffix) if self.key(index, suffix) == param_key else None
 
     def index_of_key(self, param_key: str) -> int | None:
-        """The sensor index a key of this preset's shape carries, else None."""
+        """The sensor index of a key this preset makes (`split_key`), else None."""
         parts = self.split_key(param_key)
         return parts[0] if parts else None
 
     def suffix_of_key(self, param_key: str) -> str | None:
-        """The reading suffix a key of this preset's shape carries, else None."""
+        """The reading suffix of a key this preset makes (`split_key`), else None."""
         parts = self.split_key(param_key)
         return parts[1] if parts else None
 
     def index_of_device(self, device_id: str) -> int | None:
-        """The sensor index a device id of this preset's shape carries, else None."""
+        """The sensor index of a device id this preset makes, else None.
+
+        Exact, like `split_key`: `mopeka-t01` would otherwise reset sensor 1's level.
+        """
         match = re.match(rf"^{re.escape(self.device_prefix)}(\d+)$", device_id)
-        return int(match.group(1)) if match else None
+        if match is None:
+            return None
+        index = int(match.group(1))
+        return index if self.device_id(index) == device_id else None
 
     def reading(self, suffix: str) -> PresetReading | None:
         """The reading with this suffix, if the preset has one."""
         return next((r for r in self.readings if r.suffix == suffix), None)
 
     def reading_of_key(self, param_key: str) -> PresetReading | None:
-        """The reading a key of this preset's shape is, if the preset has it."""
+        """The reading a key this preset makes is (`split_key`), if the preset has it."""
         suffix = self.suffix_of_key(param_key)
         return self.reading(suffix) if suffix else None

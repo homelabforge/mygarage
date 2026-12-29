@@ -18,9 +18,11 @@ Two facts shape everything here:
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any, cast
 
 from fastapi import HTTPException
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.constants.livelink_vocab import TankContents
@@ -144,10 +146,11 @@ async def delete_sensor_readings(db: AsyncSession, device: LiveLinkDevice) -> No
 def reject_foreign_preset_key(param_key: str | None, device_id: str) -> None:
     """A preset sensor's keys belong to that sensor's device alone.
 
-    Only preset-shaped keys: two handmade gateways on two vehicles may both
-    map, say, `CABIN_TEMP`, and the readings endpoint is built for that. A
-    preset key carries one sensor's display name ("Front tank level"), so
-    another device writing it would put its readings under that name.
+    Only a key a preset makes (`split_key`): two handmade gateways on two
+    vehicles may both map, say, `CABIN_TEMP`, and the readings endpoint is
+    built for that. A preset key carries one sensor's display name ("Front
+    tank level"), so another device writing it would put its readings under
+    that name.
 
     Raises 409.
     """
@@ -247,13 +250,30 @@ async def stage_contents_change(
     (`clear_hold`). Propane to fresh water, or grey to black, keeps the lines
     someone set.
 
+    The write only lands on the contents this request loaded (NULL for a
+    sensor from before contents), so a change another request committed since
+    is a 409, not a kind comparison against contents that are gone: two flips
+    from propane, grey water first, would leave fresh water on grey's lines.
+
     Does not commit: the caller's one commit takes the device and the reset
     together. Raises 422 for contents the device's preset doesn't offer
     (`checked_contents`). The caller checks the admin rule.
     """
     checked_contents(preset, new)
     old = effective_contents(device)
-    device.tank_contents = new
+    written = await db.execute(
+        update(LiveLinkDevice)
+        .where(
+            LiveLinkDevice.id == device.id,
+            LiveLinkDevice.tank_contents.is_not_distinct_from(device.tank_contents),
+        )
+        .values(tank_contents=new)
+    )
+    if not cast(CursorResult[Any], written).rowcount:
+        raise HTTPException(
+            status_code=409,
+            detail="Someone else changed what this tank holds. Reload and try again.",
+        )
     # A device no preset made never gets here: checked_contents refused it.
     if preset is None or (old is not None and CONTENTS[old].kind == CONTENTS[new].kind):
         return
@@ -273,8 +293,11 @@ async def fill_key_lines(db: AsyncSession, param_key: str) -> ReadingLines | Non
     """The lines a preset sensor's level takes under its tank's contents.
 
     None for anything else, which is an ordinary parameter: a key no preset
-    shaped, a reading that isn't the fill, a sensor whose device row is gone
+    makes, a reading that isn't the fill, a sensor whose device row is gone
     or wasn't made by the preset, or a preset with no contents (Fable F-9).
+
+    Reads the device fresh, not from the session: `PUT /parameters` asks
+    again after its write, to catch a flip that committed since it first asked.
     """
     for preset in PRESETS.values():
         parts = preset.split_key(param_key)
@@ -284,7 +307,9 @@ async def fill_key_lines(db: AsyncSession, param_key: str) -> ReadingLines | Non
         fill = preset.fill_reading
         device = (
             await db.execute(
-                select(LiveLinkDevice).where(LiveLinkDevice.device_id == preset.device_id(parts[0]))
+                select(LiveLinkDevice)
+                .where(LiveLinkDevice.device_id == preset.device_id(parts[0]))
+                .execution_options(populate_existing=True)
             )
         ).scalar_one_or_none()
         if fill is None or device is None or device.preset_key != preset.name:
