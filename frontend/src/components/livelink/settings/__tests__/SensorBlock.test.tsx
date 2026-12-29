@@ -76,14 +76,25 @@ const sensor = (overrides: Partial<LiveLinkDevice> = {}): LiveLinkDevice =>
     ...overrides,
   }) as unknown as LiveLinkDevice
 
-const block = (device: LiveLinkDevice, preset: PresetInfo, onChanged: () => void) => (
+type OnChanged = (updated?: LiveLinkDevice) => void
+
+const block = (device: LiveLinkDevice, preset: PresetInfo, onChanged: OnChanged) => (
   <SensorBlock device={device} preset={preset} vehicles={[VEHICLE as never]} onChanged={onChanged} />
 )
 
 const renderBlock = (device = sensor(), preset = PRESET) => {
-  const onChanged = vi.fn()
+  const onChanged = vi.fn<OnChanged>()
   const view = render(block(device, preset, onChanged), { wrapper: withConfirm })
   return { onChanged, rerender: (next: LiveLinkDevice) => view.rerender(block(next, preset, onChanged)) }
+}
+
+/** Stands in for PresetDrawer: the device a save hands up replaces the one shown. */
+const renderInDrawer = (device = sensor()) => {
+  const shown = renderBlock(device)
+  shown.onChanged.mockImplementation((updated) => {
+    if (updated) shown.rerender(updated)
+  })
+  return shown
 }
 
 const contentsPicker = (): HTMLElement | null => screen.queryByRole('combobox', { name: 'integrations.tankContentsFor' })
@@ -93,7 +104,8 @@ beforeEach(() => {
   auth.isAdmin = true
   auth.authMode = 'local'
   svc.getDeviceReadings.mockResolvedValue({ device_id: 'mopeka-t1', vin: VEHICLE.vin, online: true, readings: [] })
-  svc.updateDevice.mockResolvedValue({})
+  // The PUT answers with the device as it now stands, like the server.
+  svc.updateDevice.mockImplementation((_id: string, change: Partial<LiveLinkDevice>) => Promise.resolve(sensor(change)))
   svc.deleteDevice.mockResolvedValue(undefined)
   svc.listTopicMaps.mockResolvedValue([])
 })
@@ -161,7 +173,7 @@ describe('SensorBlock', () => {
     fireEvent.click(screen.getByRole('button', { name: 'forms:modal.livelink.save' }))
 
     await waitFor(() => expect(svc.updateDevice).toHaveBeenCalledWith('mopeka-t1', { label: 'Rear tank' }))
-    expect(onChanged).toHaveBeenCalled()
+    expect(onChanged).toHaveBeenCalledWith(expect.objectContaining({ device_id: 'mopeka-t1', label: 'Rear tank' }))
     await waitFor(() => expect(svc.getDeviceReadings).toHaveBeenCalledTimes(2))
   })
 
@@ -192,7 +204,8 @@ describe('SensorBlock', () => {
     await answerConfirm('confirm', 'Delete Front tank and all of its readings? This cannot be undone.')
 
     await waitFor(() => expect(svc.deleteDevice).toHaveBeenCalledWith('mopeka-t1'))
-    expect(onChanged).toHaveBeenCalled()
+    // No device to hand up: the drawer reloads its list.
+    expect(onChanged).toHaveBeenCalledWith()
   })
 
   it('names a sensor with a stored blank label by its device id in the delete prompt', async () => {
@@ -243,28 +256,19 @@ describe('SensorBlock', () => {
 
     await waitFor(() => expect(svc.updateDevice).toHaveBeenCalledWith('mopeka-t1', { tank_contents: 'grey_water' }))
     expect(svc.updateDevice).toHaveBeenCalledTimes(1)
-    expect(onChanged).toHaveBeenCalled()
+    expect(onChanged).toHaveBeenCalledWith(expect.objectContaining({ device_id: 'mopeka-t1', tank_contents: 'grey_water' }))
     await waitFor(() => expect(svc.getDeviceReadings).toHaveBeenCalledTimes(2))
   })
 
-  it('keeps showing the new contents once the PUT succeeds, before the drawer reloads the device', async () => {
-    // The device prop still says propane until the drawer's own reload lands.
-    renderBlock()
+  it('shows the device the PUT answers with once the drawer swaps it in, and whatever it hands over next', async () => {
+    // The select reads the device alone: without the swap it would snap back to propane.
+    const { rerender } = renderInDrawer()
     const picker = await screen.findByRole('combobox', { name: 'integrations.tankContentsFor' })
 
     fireEvent.change(picker, { target: { value: 'black_water' } })
 
     await waitFor(() => expect(svc.getDeviceReadings).toHaveBeenCalledTimes(2))
-    expect(picker).toHaveValue('black_water')
-  })
-
-  it('shows what a reloaded device says, over what was picked (guard)', async () => {
-    // Guard: passes before the held value existed, when the select read the device alone.
-    // It pins the re-seed; the test above it is its pair.
-    const { rerender } = renderBlock()
-    const picker = await screen.findByRole('combobox', { name: 'integrations.tankContentsFor' })
-    fireEvent.change(picker, { target: { value: 'black_water' } })
-    await waitFor(() => expect(svc.getDeviceReadings).toHaveBeenCalledTimes(2))
+    expect(contentsPicker()).toHaveValue('black_water')
 
     rerender(sensor({ tank_contents: 'fresh_water' }))
 
@@ -272,8 +276,7 @@ describe('SensorBlock', () => {
   })
 
   it("stays on the server's contents when the PUT fails, and reloads nothing (guard)", async () => {
-    // Guard: passes before the held value existed. It pins that the held value
-    // only moves on success; the test above it is its pair.
+    // Guard: the select only moves when a device comes back; the test above it is its pair.
     svc.updateDevice.mockRejectedValue(new Error('boom'))
     const { onChanged } = renderBlock()
     const picker = await screen.findByRole('combobox', { name: 'integrations.tankContentsFor' })

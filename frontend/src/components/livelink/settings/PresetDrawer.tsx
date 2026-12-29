@@ -78,9 +78,16 @@ export default function PresetDrawer({ open, tab, onClose, onChanged }: Props): 
     void load()
   }, [open, load])
 
-  const changed = (): void => {
-    // A failed reload reads like a failed load: the same message and Retry.
-    loadSensors().catch(() => setLoadFailed(true))
+  // A block's save hands back the device as the server now holds it (the PUT
+  // answers like the list does), so it's swapped in. Adding or removing a
+  // sensor changes the list itself, which reloads.
+  const changed = (updated?: LiveLinkDevice): void => {
+    if (updated) {
+      setSensors((current) => current?.map((d) => (d.device_id === updated.device_id ? updated : d)) ?? null)
+    } else {
+      // A failed reload reads like a failed load: the same message and Retry.
+      loadSensors().catch(() => setLoadFailed(true))
+    }
     onChanged()
   }
 

@@ -8,6 +8,8 @@ vi.mock('@/services/livelinkService', () => ({ livelinkService: svc }))
 vi.mock('@/services/vehicleService', () => ({
   vehicleService: { list: () => Promise.resolve({ vehicles: [], total: 0 }) },
 }))
+// A save hands up the device the PUT answered with (here renamed Grey tank);
+// a removal hands nothing.
 vi.mock('../SensorBlock', () => ({
   default: ({
     device,
@@ -16,12 +18,15 @@ vi.mock('../SensorBlock', () => ({
   }: {
     device: { label: string }
     preset?: { name: string }
-    onChanged: () => void
+    onChanged: (updated?: unknown) => void
   }) => (
     <>
       <p data-preset={preset?.name}>block {device.label}</p>
-      <button type="button" onClick={onChanged}>
-        change {device.label}
+      <button type="button" onClick={() => onChanged({ ...device, label: 'Grey tank' })}>
+        save {device.label}
+      </button>
+      <button type="button" onClick={() => onChanged()}>
+        remove {device.label}
       </button>
     </>
   ),
@@ -103,12 +108,27 @@ describe('PresetDrawer', () => {
     ])
   })
 
-  it('says so when the sensors fail to reload after a change, as when they fail to load', async () => {
+  it('swaps in the device a save answers with, and reloads nothing', async () => {
+    const onChanged = vi.fn()
+    render(<PresetDrawer open tab={TAB} onClose={vi.fn()} onChanged={onChanged} />)
+    await screen.findByText('block Front tank')
+
+    fireEvent.click(screen.getByRole('button', { name: 'save Front tank' }))
+
+    expect(await screen.findByText('block Grey tank')).toBeInTheDocument()
+    expect(screen.queryByText('block Front tank')).not.toBeInTheDocument()
+    expect(screen.getByText('block Rear tank')).toBeInTheDocument()
+    expect(svc.getDevices).toHaveBeenCalledTimes(1)
+    // The card behind the drawer still refetches its strip.
+    expect(onChanged).toHaveBeenCalled()
+  })
+
+  it('says so when the sensors fail to reload after a removal, as when they fail to load', async () => {
     render(<PresetDrawer open tab={TAB} onClose={vi.fn()} onChanged={vi.fn()} />)
     await screen.findByText('block Front tank')
     svc.getDevices.mockRejectedValue(new Error('boom'))
 
-    fireEvent.click(screen.getByRole('button', { name: 'change Front tank' }))
+    fireEvent.click(screen.getByRole('button', { name: 'remove Front tank' }))
 
     expect(await screen.findByText('integrations.settingsLoadError')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'common:retry' })).toBeInTheDocument()
@@ -121,8 +141,8 @@ describe('PresetDrawer', () => {
     const newer = deferred<ReturnType<typeof deviceList>>()
     svc.getDevices.mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise)
 
-    fireEvent.click(screen.getByRole('button', { name: 'change Front tank' }))
-    fireEvent.click(screen.getByRole('button', { name: 'change Front tank' }))
+    fireEvent.click(screen.getByRole('button', { name: 'remove Front tank' }))
+    fireEvent.click(screen.getByRole('button', { name: 'remove Front tank' }))
     await act(async () => {
       newer.resolve(deviceList(device('mopeka-t1', 'Grey tank', 'mopeka')))
     })
@@ -142,8 +162,8 @@ describe('PresetDrawer', () => {
     const newer = deferred<ReturnType<typeof deviceList>>()
     svc.getDevices.mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise)
 
-    fireEvent.click(screen.getByRole('button', { name: 'change Front tank' }))
-    fireEvent.click(screen.getByRole('button', { name: 'change Front tank' }))
+    fireEvent.click(screen.getByRole('button', { name: 'remove Front tank' }))
+    fireEvent.click(screen.getByRole('button', { name: 'remove Front tank' }))
     await act(async () => {
       newer.resolve(deviceList(device('mopeka-t1', 'Grey tank', 'mopeka')))
     })

@@ -31,9 +31,10 @@ interface Props {
   /** The preset it was made from, which says what its tank may hold. */
   preset: PresetInfo
   vehicles: Vehicle[]
-  /** The sensor list or a status changed: the drawer reloads and the card
-   *  behind it refetches its strip. */
-  onChanged: () => void
+  /** A save hands up the device the PUT answered with, which the drawer swaps
+   *  in; a delete hands nothing, and the drawer reloads its list. Either way
+   *  the card behind it refetches its strip. */
+  onChanged: (updated?: LiveLinkDevice) => void
 }
 
 type Change = Pick<LiveLinkDeviceUpdate, 'vin' | 'label' | 'tank_contents'>
@@ -51,16 +52,6 @@ export default function SensorBlock({ device, preset, vehicles, onChanged }: Pro
   const [label, setLabel] = useState(device.label ?? '')
   const [showMappings, setShowMappings] = useState(false)
   const [busy, setBusy] = useState(false)
-  // What the select shows. A saved pick holds until the drawer's reload brings
-  // the device back, so it doesn't snap back to the old contents meanwhile.
-  const [contents, setContents] = useState(device.tank_contents)
-  // A new device (the drawer's reload, or another sensor) says what the server
-  // holds. Same adjust-on-prop pattern as SensorAlerts: no stale render.
-  const [seenDevice, setSeenDevice] = useState(device)
-  if (device !== seenDevice) {
-    setSeenDevice(device)
-    setContents(device.tank_contents)
-  }
 
   const loadReadings = useCallback(async (): Promise<void> => {
     setReadingsFailed(false)
@@ -78,10 +69,9 @@ export default function SensorBlock({ device, preset, vehicles, onChanged }: Pro
   const update = async (change: Change): Promise<void> => {
     setBusy(true)
     try {
-      await livelinkService.updateDevice(device.device_id, change)
-      if (change.tank_contents) setContents(change.tank_contents)
+      const updated = await livelinkService.updateDevice(device.device_id, change)
       setRenaming(false)
-      onChanged()
+      onChanged(updated)
       // A rename renames the readings too (server side), a link change
       // changes which rows count as this sensor's, and a contents change
       // between a supply and a holding tank resets the level's lines.
@@ -204,7 +194,7 @@ export default function SensorBlock({ device, preset, vehicles, onChanged }: Pro
             aria-label={t('integrations.tankContentsFor', { name })}
             aria-describedby={`${idBase}-contents-hint`}
             size="sm"
-            value={contents ?? ''}
+            value={device.tank_contents ?? ''}
             disabled={busy}
             onChange={(e) => {
               const picked = offeredContents(offered, e.target.value)
