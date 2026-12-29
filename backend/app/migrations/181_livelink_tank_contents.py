@@ -13,7 +13,8 @@ has to keep working after the code it would have imported moves on.
 
 Then a supply tank's level (propane, fresh water) loses its high pair,
 ``warning_max`` and ``critical_max``: a supply warns as it empties, and a High
-line carried from before would alert on a full bottle. Only the level a
+line carried from before would alert on a full bottle. A High or Critical high
+band those lines notified goes too, with its retry hold. Only the level a
 Mopeka sensor's id makes (``mopeka-t3`` makes ``PROPANE_T3_LEVEL_PCT``), so a
 battery's lines and a key no sensor makes are left alone. A rerun leaves a
 sensor switched to grey or black water since, whose high lines are its own.
@@ -43,6 +44,8 @@ _DEFAULT = "propane"
 _SUPPLY = ("propane", "fresh_water")
 _PARAMS = "livelink_parameters"
 _HIGH_LINES = ("warning_max", "critical_max")
+#: The bands those lines notify. Inlined like the rest.
+_HIGH_BANDS = ("high", "critical_high")
 #: The id a Mopeka sensor is made with, and the level key that index makes.
 _SENSOR_ID = re.compile(r"^mopeka-t([1-9][0-9]*)$")
 _LEVEL_KEY = "PROPANE_T{index}_LEVEL_PCT"
@@ -115,14 +118,27 @@ def _drop_supply_high_lines(conn: Connection) -> None:
     ]
     sets = ", ".join(f"{c} = NULL" for c in columns)
     carried = " OR ".join(f"{c} IS NOT NULL" for c in columns)
-    dropped = 0
+    # A High band was notified by the lines going, so it goes too, with its
+    # retry hold. A Low one came from lines that stay.
+    band_sets = ", ".join(f"{c} = NULL" for c in ("alert_state", "alert_retry_at") if c in present)
+    dropped = cleared = 0
     for key in keys:
         dropped += conn.execute(
             text(f"UPDATE {_PARAMS} SET {sets} WHERE param_key = :key AND ({carried})"),
             {"key": key},
         ).rowcount
+        if "alert_state" in present:
+            cleared += conn.execute(
+                text(
+                    f"UPDATE {_PARAMS} SET {band_sets} "
+                    "WHERE param_key = :key AND alert_state IN (:high, :critical_high)"
+                ),
+                {"key": key, "high": _HIGH_BANDS[0], "critical_high": _HIGH_BANDS[1]},
+            ).rowcount
     if dropped:
         logger.info("181: dropped the high lines on %d supply tank level(s)", dropped)
+    if cleared:
+        logger.info("181: cleared the high band on %d supply tank level(s)", cleared)
 
 
 def downgrade() -> None:  # pragma: no cover

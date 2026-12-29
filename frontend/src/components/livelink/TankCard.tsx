@@ -35,8 +35,8 @@ import TankGraphic, { type TankShape } from './TankGraphic'
  * The amber and red accents fill a normal tank in nearly the alert's own
  * colour, so colour alone cannot carry it. A level that hasn't been measured
  * since (`levelIsOld`) says so instead, and is drawn grey unless it's past a
- * line: then it keeps the line's colour, so a tank that crossed Critical and
- * then lost its echo can't go quiet.
+ * line: then it keeps the line's colour, and its label names the line, so a
+ * tank that crossed Critical and then lost its echo can't go quiet.
  */
 
 /** Which picture each contents gets. Keyed by the generated union, so a new value fails tsc here. */
@@ -45,6 +45,21 @@ const TANK_SHAPE: Record<TankContents, TankShape> = {
   fresh_water: 'holding',
   grey_water: 'holding',
   black_water: 'holding',
+}
+
+/** The word for a crossed line ("Low"), or null past none. */
+function bandWord(band: TelemetryLatestValue['alert_band'], t: TFunction): string | null {
+  switch (band) {
+    case 'critical':
+    case 'critical_high':
+      return t('livelink.tankCritical')
+    case 'low':
+      return t('livelink.tankLow')
+    case 'high':
+      return t('livelink.tankHigh')
+    default:
+      return null
+  }
 }
 
 /**
@@ -59,20 +74,23 @@ function describeLevel(
 ): { status: string | null; label: string } {
   if (!fill) return { status: null, label: t('livelink.tankLevelUnknown') }
   const level = Math.round(fill.value)
+  const band = bandWord(fill.alert_band, t)
   if (old) {
-    // "Old" beats the band's word: the band is on this same old level. Its
-    // colour stays on the tank (`levelTone`).
+    // "Old" beats the band's word on the tank, but the label says both, since
+    // colour alone can't carry an alert. Two sentences, so no language has to
+    // fit the band into the age's phrase.
     const age = fillAt !== undefined ? timeAgo(fillAt) : ''
-    return { status: t('livelink.tankOld'), label: t('livelink.tankLevelOld', { level, age }) }
+    const label = t('livelink.tankLevelOld', { level, age })
+    return { status: t('livelink.tankOld'), label: band ? `${band}. ${label}` : label }
   }
   switch (fill.alert_band) {
     case 'critical':
     case 'critical_high':
-      return { status: t('livelink.tankCritical'), label: t('livelink.tankLevelCritical', { level }) }
+      return { status: band, label: t('livelink.tankLevelCritical', { level }) }
     case 'low':
-      return { status: t('livelink.tankLow'), label: t('livelink.tankLevelLow', { level }) }
+      return { status: band, label: t('livelink.tankLevelLow', { level }) }
     case 'high':
-      return { status: t('livelink.tankHigh'), label: t('livelink.tankLevelHigh', { level }) }
+      return { status: band, label: t('livelink.tankLevelHigh', { level }) }
     default:
       return { status: null, label: t('livelink.tankLevel', { level }) }
   }

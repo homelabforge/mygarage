@@ -96,7 +96,8 @@ describe('TankCard: a level not measured since', () => {
 
       expect(screen.getByText('Old reading')).toBeInTheDocument()
       expect(screen.queryByText(bandWord)).not.toBeInTheDocument()
-      expect(tank()).toHaveAccessibleName(OLD_LABEL)
+      // The band in words too, for a screen reader: colour alone can't carry an alert.
+      expect(tank()).toHaveAccessibleName(`${bandWord}. ${OLD_LABEL}`)
       expect(fill(container)).toHaveClass(fillClass)
       expect(fill(container)).not.toHaveClass('fill-text-faint')
     },
