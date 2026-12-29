@@ -11,6 +11,13 @@ sensor someone has since switched to grey water. Every other device stays
 NULL. The preset name and value are inlined, per migration 113: a migration
 has to keep working after the code it would have imported moves on.
 
+Then a supply tank's level (propane, fresh water) loses its high pair,
+``warning_max`` and ``critical_max``: a supply warns as it empties, and a High
+line carried from before would alert on a full bottle. Only the level a
+Mopeka sensor's id makes (``mopeka-t3`` makes ``PROPANE_T3_LEVEL_PCT``), so a
+battery's lines and a key no sensor makes are left alone. A rerun leaves a
+sensor switched to grey or black water since, whose high lines are its own.
+
 FATAL = True: the ORM maps the column, so every device SELECT names it and a
 silent skip would fail every LiveLink read and ingest.
 """
@@ -19,9 +26,10 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from pathlib import Path
 
-from sqlalchemy import Engine, create_engine, inspect, text
+from sqlalchemy import Connection, Engine, create_engine, inspect, text
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +40,12 @@ _COLUMN = "tank_contents"
 #: Inlined on purpose. See the module docstring.
 _PRESET = "mopeka"
 _DEFAULT = "propane"
+_SUPPLY = ("propane", "fresh_water")
+_PARAMS = "livelink_parameters"
+_HIGH_LINES = ("warning_max", "critical_max")
+#: The id a Mopeka sensor is made with, and the level key that index makes.
+_SENSOR_ID = re.compile(r"^mopeka-t([1-9][0-9]*)$")
+_LEVEL_KEY = "PROPANE_T{index}_LEVEL_PCT"
 
 
 def _get_fallback_engine() -> Engine:
@@ -75,6 +89,40 @@ def upgrade(engine: Engine | None = None) -> None:
         )
         if filled.rowcount:
             logger.info("181: %d %s sensor(s) hold %s", filled.rowcount, _PRESET, _DEFAULT)
+
+        _drop_supply_high_lines(conn)
+
+
+def _drop_supply_high_lines(conn: Connection) -> None:
+    """Null the high pair on every supply tank's level. See the module docstring."""
+    inspector = inspect(conn)
+    if not inspector.has_table(_PARAMS):
+        return
+    present = {c["name"] for c in inspector.get_columns(_PARAMS)}
+    columns = [c for c in _HIGH_LINES if c in present]
+    if not columns:
+        return
+    rows = conn.execute(
+        text(
+            f"SELECT device_id FROM {_TABLE} WHERE preset_key = :preset AND {_COLUMN} IN (:a, :b)"
+        ),
+        {"preset": _PRESET, "a": _SUPPLY[0], "b": _SUPPLY[1]},
+    ).scalars()
+    keys = [
+        _LEVEL_KEY.format(index=match.group(1))
+        for device_id in rows
+        if (match := _SENSOR_ID.match(device_id)) is not None
+    ]
+    sets = ", ".join(f"{c} = NULL" for c in columns)
+    carried = " OR ".join(f"{c} IS NOT NULL" for c in columns)
+    dropped = 0
+    for key in keys:
+        dropped += conn.execute(
+            text(f"UPDATE {_PARAMS} SET {sets} WHERE param_key = :key AND ({carried})"),
+            {"key": key},
+        ).rowcount
+    if dropped:
+        logger.info("181: dropped the high lines on %d supply tank level(s)", dropped)
 
 
 def downgrade() -> None:  # pragma: no cover
