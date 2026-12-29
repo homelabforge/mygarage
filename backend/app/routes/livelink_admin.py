@@ -302,22 +302,27 @@ async def _device_responses(
 
     `online` is `device_is_online`, the integrations card's rule (G5b-58).
     `tank_contents` is `effective_contents`, so a sensor stored with none
-    reads as what the server takes it to hold.
+    reads as what the server takes it to hold. Worked out before the
+    response reads the stored value: both log an unknown one under one key,
+    and the first line should say what's actually served.
     """
     service = LiveLinkService(db)
     unreadable = await service.movement_unreadable_device_ids(devices)
     timeout = await service.get_device_offline_timeout_minutes() if devices else 0
     now = utc_now()
-    return [
-        LiveLinkDeviceResponse.model_validate(d).model_copy(
-            update={
-                "movement_unreadable": d.device_id in unreadable,
-                "online": device_is_online(d, timeout, now),
-                "tank_contents": effective_contents(d),
-            }
+    responses: list[LiveLinkDeviceResponse] = []
+    for d in devices:
+        contents = effective_contents(d)
+        responses.append(
+            LiveLinkDeviceResponse.model_validate(d).model_copy(
+                update={
+                    "movement_unreadable": d.device_id in unreadable,
+                    "online": device_is_online(d, timeout, now),
+                    "tank_contents": contents,
+                }
+            )
         )
-        for d in devices
-    ]
+    return responses
 
 
 async def _device_response(db: AsyncSession, device: LiveLinkDevice) -> LiveLinkDeviceResponse:

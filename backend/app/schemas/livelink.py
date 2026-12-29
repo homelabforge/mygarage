@@ -38,9 +38,12 @@ LenientECUStatus = Annotated[
 ]
 # livelink_devices.tank_contents has no CHECK. The routes already serve an
 # unknown value as the preset's default (`effective_contents`); this keeps one
-# that slips past them from 500ing the device list.
+# that slips past them from 500ing the device list. Logged under the stored
+# model, as `effective_contents` logs it, so one bad value is one line.
 LenientTankContents = Annotated[
-    TankContents | None, BeforeValidator(lenient_reader(TankContents)), LenientVocab(None)
+    TankContents | None,
+    BeforeValidator(lenient_reader(TankContents, logged_as="LiveLinkDevice")),
+    LenientVocab(None),
 ]
 
 # =============================================================================
