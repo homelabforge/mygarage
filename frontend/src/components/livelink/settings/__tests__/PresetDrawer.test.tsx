@@ -1,10 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
 import type { IntegrationTab } from '@/types/livelink'
+import { toast } from 'sonner'
 import { deferred } from '../../../../__tests__/deferred'
 
 const svc = vi.hoisted(() => ({ getDevices: vi.fn(), listPresets: vi.fn() }))
 vi.mock('@/services/livelinkService', () => ({ livelinkService: svc }))
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 vi.mock('@/services/vehicleService', () => ({
   vehicleService: { list: () => Promise.resolve({ vehicles: [], total: 0 }) },
 }))
@@ -162,6 +164,29 @@ describe('PresetDrawer', () => {
     expect(svc.getDevices).toHaveBeenCalledTimes(3)
   })
 
+  it('keeps the blocks and toasts when the reload after a save fails', async () => {
+    // The save already swapped its device in, so the sensors on screen are
+    // right; a failed reload shouldn't take them away behind the error page.
+    render(<PresetDrawer open tab={TAB} onClose={vi.fn()} onChanged={vi.fn()} />)
+    await screen.findByText('block Front tank')
+    const addReload = deferred<ReturnType<typeof deviceList>>()
+    const freshReload = deferred<ReturnType<typeof deviceList>>()
+    svc.getDevices.mockReturnValueOnce(addReload.promise).mockReturnValueOnce(freshReload.promise)
+    fireEvent.click(screen.getByRole('button', { name: 'integrations.addSensor' }))
+    fireEvent.click(screen.getByRole('button', { name: 'submit-sensor' }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'save Front tank' }))
+    await act(async () => {
+      freshReload.reject(new Error('boom'))
+    })
+
+    expect(toast.error).toHaveBeenCalledWith('integrations.settingsLoadError')
+    expect(screen.getByText('block Grey tank')).toBeInTheDocument()
+    expect(screen.getByText('block Rear tank')).toBeInTheDocument()
+    expect(screen.queryByText('integrations.settingsLoadError')).not.toBeInTheDocument()
+    expect(svc.getDevices).toHaveBeenCalledTimes(3)
+  })
+
   it('says so when the sensors fail to reload after a removal, as when they fail to load', async () => {
     render(<PresetDrawer open tab={TAB} onClose={vi.fn()} onChanged={vi.fn()} />)
     await screen.findByText('block Front tank')
@@ -171,6 +196,7 @@ describe('PresetDrawer', () => {
 
     expect(await screen.findByText('integrations.settingsLoadError')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'common:retry' })).toBeInTheDocument()
+    expect(toast.error).not.toHaveBeenCalled()
   })
 
   it('ends on the newer reload when two land out of order', async () => {

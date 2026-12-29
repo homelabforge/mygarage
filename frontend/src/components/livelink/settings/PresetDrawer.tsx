@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 import { Plus, Radio, RefreshCw } from 'lucide-react'
 
 import { Button, Drawer } from '@/components/ui'
@@ -89,8 +90,13 @@ export default function PresetDrawer({ open, tab, onClose, onChanged }: Props): 
     // A reload still out was answered before this save and would put the old
     // device back, so it's dropped and a fresh one carries both changes.
     if (!updated || latestSensors.dropAll()) {
-      // A failed reload reads like a failed load: the same message and Retry.
-      loadSensors().catch(() => setLoadFailed(true))
+      // After an add or a removal a failed reload reads like a failed load:
+      // the same message and Retry. After a save the blocks on screen are
+      // already right, so it's only a toast and they stay.
+      loadSensors().catch(() => {
+        if (updated) toast.error(t('integrations.settingsLoadError'))
+        else setLoadFailed(true)
+      })
     }
     onChanged()
   }
