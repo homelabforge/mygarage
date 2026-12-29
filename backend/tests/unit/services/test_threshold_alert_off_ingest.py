@@ -30,7 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.livelink_device import LiveLinkDevice
 from app.models.livelink_parameter import LiveLinkParameter
 from app.models.livelink_topic_map import LiveLinkTopicMap
-from app.services import livelink_alerts, post_commit
+from app.services import livelink_alerts
 from app.services.livelink_alerts import ThresholdAlert
 from app.services.livelink_ingest import ingest
 from app.services.livelink_sources.base import MqttEnvelope
@@ -103,9 +103,15 @@ class _Slow:
         self.release = asyncio.Event()
         self.calls = 0
         self._gates = [self.release]
+        #: The post-commit job each send runs in, in call order, so a test can
+        #: wait for one send's write-back and commit without draining the rest.
+        self.jobs: list[asyncio.Task[Any]] = []
 
     async def __call__(self, *args: Any, **kwargs: Any) -> dict[str, bool]:
         self.calls += 1
+        job = asyncio.current_task()
+        if job is not None:
+            self.jobs.append(job)
         await self.release.wait()
         return self.results
 
@@ -399,15 +405,15 @@ async def test_a_late_result_leaves_a_newer_hold_and_its_send_alone(
     await db_session.commit()
 
     await _level(db_session, vin, 20.0)
-    first_jobs = set(post_commit._tasks)
     first = slow.hold_later_sends()
     await _put(client, auth_headers, TANK, {"warning_min": 30})
     await _level(db_session, vin, 28.0)
     _state, newer, _stamp = await _outcome(db_session)
     assert newer is not None
 
+    assert len(slow.jobs) == 2
     first.set()
-    await asyncio.gather(*first_jobs)
+    await slow.jobs[0]
 
     assert await _outcome(db_session) == (None, newer, None)
 

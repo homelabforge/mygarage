@@ -96,9 +96,9 @@ def crossing(
     Notifies on entering a band it has not notified. Climbing from critical
     back to low, or falling from critical_high back to high, is a recovery,
     not a new alert. Re-arms (state None) only once the value is REARM_MARGIN
-    clear of the line on its side: the low line (the critical one when there is
-    no low one), or the high line (the critical_high one when there is no high
-    one). Until then it keeps its state, so jitter at a line is silent.
+    clear of the line on its side: warning_min (critical_min when there is no
+    warning_min), or warning_max (critical_max when there is no warning_max).
+    Until then it keeps its state, so jitter at a line is silent.
 
     When it returns a band to notify, the state it returns is the current one:
     the caller stores the band only once a send is delivered, so a failed send

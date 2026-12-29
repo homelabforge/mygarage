@@ -60,12 +60,14 @@ class TestAlertBand:
     @pytest.mark.parametrize(
         ("value", "band"),
         [
-            (40.0, None),
-            (75.0, None),
-            (75.1, "high"),
-            (90.0, "high"),
-            (90.1, "critical_high"),
-            (100.0, "critical_high"),
+            # Guards: the high line alone already read these on main. Paired
+            # with the two critical_high rows, which fail there.
+            pytest.param(40.0, None, id="guard-inside"),
+            pytest.param(75.0, None, id="guard-at-high"),
+            pytest.param(75.1, "high", id="guard-past-high"),
+            pytest.param(90.0, "high", id="guard-at-critical"),
+            pytest.param(90.1, "critical_high", id="past-critical"),
+            pytest.param(100.0, "critical_high", id="full"),
         ],
     )
     def test_a_holding_tank(self, value, band):
@@ -78,7 +80,15 @@ class TestAlertBand:
 
     @pytest.mark.parametrize(
         ("value", "band"),
-        [(95.0, "critical_high"), (80.0, "high"), (50.0, None), (20.0, "low"), (5.0, "critical")],
+        [
+            pytest.param(95.0, "critical_high", id="critical-high"),
+            # Guards: three lines read these the same on main. Paired with the
+            # critical-high row, which fails there.
+            pytest.param(80.0, "high", id="guard-high"),
+            pytest.param(50.0, None, id="guard-inside"),
+            pytest.param(20.0, "low", id="guard-low"),
+            pytest.param(5.0, "critical", id="guard-critical"),
+        ],
     )
     def test_all_four_lines(self, value, band):
         lines = Lines(warning_min=25.0, critical_min=10.0, warning_max=75.0, critical_max=90.0)
@@ -169,6 +179,8 @@ class TestCrossingHigh:
     """The high side mirrors the low one: high, then critical_high, and back."""
 
     def test_filling_past_high_notifies_high(self):
+        """Regression guard: the high line did this on main. Paired with
+        test_filling_past_critical_notifies_once_more, which fails there."""
         assert crossing(None, 80.0, HOLDING) == ("high", None)
 
     def test_filling_past_critical_notifies_once_more(self):
@@ -184,7 +196,14 @@ class TestCrossingHigh:
         """Dumping a little isn't emptying the tank: high again must not notify."""
         assert crossing("critical_high", 85.0, HOLDING) == (None, "critical_high")
 
-    @pytest.mark.parametrize("state", ["high", "critical_high"])
+    @pytest.mark.parametrize(
+        "state",
+        [
+            # Guard: high re-armed here on main. Paired with the critical_high row.
+            pytest.param("high", id="guard-high"),
+            pytest.param("critical_high", id="critical-high"),
+        ],
+    )
     def test_rearms_at_the_high_line_less_the_margin(self, state):
         assert crossing(state, 75.0 - REARM_MARGIN + 0.1, HOLDING) == (None, state)
         assert crossing(state, 75.0 - REARM_MARGIN, HOLDING) == (None, None)
@@ -197,6 +216,9 @@ class TestCrossingHigh:
         assert crossing(state, 90.0 - REARM_MARGIN, lines) == (None, None)
 
     def test_both_high_lines_gone_rearms(self):
+        """Regression guard: main re-armed it too, through the low side. Paired
+        with test_without_a_high_line_rearms_at_critical_less_the_margin, which
+        fails there."""
         assert crossing("critical_high", 95.0, Lines(warning_min=10.0)) == (None, None)
 
     def test_the_other_direction_still_notifies(self):
