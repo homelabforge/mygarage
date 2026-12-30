@@ -6,9 +6,12 @@ is the one copy of the importlib dance the tests used to repeat per file.
 
 from __future__ import annotations
 
+import importlib
 import importlib.util
 from pathlib import Path
 from types import ModuleType
+
+from sqlalchemy import MetaData
 
 import app.migrations
 
@@ -24,3 +27,15 @@ def load_migration(stem: str, module_name: str | None = None) -> ModuleType:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def metadata() -> MetaData:
+    """Every model registered, so create_all builds the whole schema the FKs need."""
+    import app.models as models_pkg
+
+    for py in sorted(Path(models_pkg.__file__).parent.glob("*.py")):
+        if py.stem != "__init__":
+            importlib.import_module(f"app.models.{py.stem}")
+    from app.database import Base
+
+    return Base.metadata

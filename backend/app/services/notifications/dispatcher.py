@@ -89,6 +89,7 @@ EVENT_TAGS_MAP = {
 #: How a threshold alert says which line was crossed.
 _THRESHOLD_DIRECTION: dict[AlertBand, str] = {
     "high": "exceeded maximum",
+    "critical_high": "exceeded critical maximum",
     "low": "dropped below minimum",
     "critical": "dropped below critical",
 }
@@ -471,8 +472,9 @@ class NotificationDispatcher:
     ) -> dict[str, bool]:
         """Send notification when telemetry value crosses a threshold.
 
-        `band` is the line crossed: "high", "low", or "critical" (the urgent
-        line below "low", as on a propane tank).
+        `band` is the line crossed: "high", "critical_high" (the urgent line
+        above "high", as on a grey or black water tank), "low", or "critical"
+        (the urgent line below "low", as on a propane tank).
 
         With a `quantity` (a `UnitSet` field), `value` and `threshold_value`
         are canonical metric and both render in `ctx`'s unit for it. Without

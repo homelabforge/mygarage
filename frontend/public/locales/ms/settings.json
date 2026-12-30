@@ -474,6 +474,15 @@
     "otherReadingsHint": "Dicadangkan berdasarkan data lain yang diterbitkan broker bersama paras. Biarkan bacaan kosong untuk melangkaunya.",
     "listeningForReadings": "Mendengar bacaan lain daripada sensor ini...",
     "readingTopicsRepeat": "Setiap bacaan memerlukan topiknya sendiri.",
+    "tankContents": "Kandungan",
+    "tankContentsFor": "Kandungan {{name}}",
+    "tankContentsHint": "Menukar antara tangki bekalan dan tangki takungan akan menetapkan semula amaran parasnya.",
+    "tankContentsNames": {
+      "propane": "Propana",
+      "fresh_water": "Air bersih",
+      "grey_water": "Air kelabu",
+      "black_water": "Air hitam"
+    },
     "noSensors": "Belum ada sensor.",
     "renameSensor": "Namakan semula {{name}}",
     "deleteSensor": "Padam {{name}}",
@@ -482,13 +491,15 @@
     "lastReading": "Bacaan terakhir {{age}}",
     "readingOld": "(lama)",
     "alertsHeading": "Amaran",
-    "alertsHint": "Satu pemberitahuan akan dihantar setiap kali bacaan jatuh di bawah had. Biarkan had kosong untuk mematikannya.",
+    "alertsHintCross": "Satu pemberitahuan akan dihantar setiap kali bacaan melintasi had. Biarkan had kosong untuk mematikannya.",
     "alertLow": "Rendah",
+    "alertHigh": "Tinggi",
     "alertCritical": "Kritikal",
     "alertOff": "Mati",
     "alertField": "{{reading}}: {{line}}",
     "alertRange": "Masukkan 0 hingga 100, atau biarkan kosong.",
     "alertCriticalBelowLow": "Had Kritikal mesti lebih rendah daripada had Rendah.",
+    "alertCriticalAboveHigh": "Had Kritikal mesti lebih tinggi daripada had Tinggi.",
     "saveAlerts": "Simpan amaran",
     "alertsSaved": "Amaran disimpan",
     "saveAlertsAction": "menyimpan amaran",
@@ -502,7 +513,7 @@
     },
     "presets": {
       "mopeka": {
-        "description": "Penderia tangki propana Mopeka Pro Check.",
+        "descriptionTanks": "Penderia tangki Mopeka Pro Check: propana, air bersih, air kelabu atau air hitam.",
         "readings": {
           "LEVEL_PCT": "Paras",
           "TEMP_C": "Suhu",

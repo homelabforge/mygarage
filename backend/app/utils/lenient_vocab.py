@@ -99,13 +99,17 @@ def warn_once(
 
 
 def lenient_reader(
-    vocab: Any, *, fallback: str | None = None
+    vocab: Any, *, fallback: str | None = None, logged_as: str | None = None
 ) -> Callable[[object, ValidationInfo], object]:
     """A before-validator that passes `vocab`'s values and reads anything else as `fallback`.
 
     None reads as `fallback` too, so a required field with an "unknown" member
     stays required. Raises TypeError for a `vocab` that isn't a `Literal`, and
     ValueError for a `fallback` outside it, when the alias is built.
+
+    `logged_as` logs under that model's name instead of the response's, for a
+    column a reader outside pydantic already logs (`warn_once`): the shared
+    key keeps one bad value to one line.
     """
     vocabulary = _vocabulary(vocab)
     if fallback is not None and fallback not in vocabulary:
@@ -118,7 +122,7 @@ def lenient_reader(
             return fallback
         if _known(value, vocabulary):
             return value
-        model = info.config.get("title") if info.config is not None else None
+        model = logged_as or (info.config.get("title") if info.config is not None else None)
         # Outside a model (a bare TypeAdapter) pydantic hands over no data at all.
         data: dict[str, Any] = info.data or {}
         warn_once(

@@ -88,6 +88,7 @@ import { useCurrencyPreference } from '../hooks/useCurrencyPreference'
 import { useCurrencySymbol } from '../hooks/useCurrencySymbol'
 import { useDateLocale } from '../hooks/useDateLocale'
 import { useStatusAnnouncement } from '../hooks/useStatusAnnouncement'
+import { useLatestRequest } from '../hooks/useLatestRequest'
 import { formatDateForInput } from '@/utils/dateUtils'
 import { getActiveDateLocale, getActiveDateOrder } from '@/constants/i18n'
 
@@ -209,9 +210,9 @@ function AnalyticsContent({
   const hasPropane = analytics?.vehicle_type &&
     ['RV', 'FifthWheel', 'TravelTrailer'].includes(analytics.vehicle_type)
 
-  // Numbers each analytics request. Only the newest one gets to touch state, so
-  // a slow answer for an older window can't land on top of a newer one.
-  const requestSeq = useRef(0)
+  // Only the newest analytics request gets to touch state, so a slow answer for
+  // an older window can't land on top of a newer one.
+  const latestAnalytics = useLatestRequest()
 
   const fetchAnalytics = useCallback(async () => {
     if (!vin) return
@@ -221,8 +222,7 @@ function AnalyticsContent({
     // a date input and never evicted any of them. This cache exists for the
     // offline fallback below, so the default window is the only one worth keeping.
     const isDefaultWindow = anomalyRange === DEFAULT_ANOMALY_RANGE
-    const seq = ++requestSeq.current
-    const isLatest = (): boolean => seq === requestSeq.current
+    const isLatest = latestAnalytics.begin()
 
     try {
       setLoading(true)
@@ -262,16 +262,16 @@ function AnalyticsContent({
       // A stale request leaves loading to the newest one.
       if (isLatest()) setLoading(false)
     }
-  }, [vin, t, anomalyRange, anomalyStart, anomalyEnd, onDistanceUnit, cacheOwner])
+  }, [vin, t, anomalyRange, anomalyStart, anomalyEnd, onDistanceUnit, cacheOwner, latestAnalytics])
 
   useEffect(() => {
     fetchAnalytics()
     // Leaving the page or the window makes whatever's still out stale. Without
     // this, A then B then A let the first A's late answer set A's unit and cache.
     return () => {
-      requestSeq.current += 1
+      latestAnalytics.dropAll()
     }
-  }, [fetchAnalytics])
+  }, [fetchAnalytics, latestAnalytics])
 
   const fetchVendorAnalytics = useCallback(async () => {
     if (!vin) return

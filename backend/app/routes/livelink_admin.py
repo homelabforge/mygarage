@@ -12,6 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.constants.livelink_vocab import LINE_COLUMN
 from app.database import get_db
 from app.models.livelink_device import LiveLinkDevice
 from app.models.livelink_parameter import LiveLinkParameter
@@ -65,6 +66,7 @@ from app.services.auth import (
 )
 from app.services.dtc_service import DTCService
 from app.services.firmware_service import FirmwareService
+from app.services.livelink_alerts import clear_hold
 from app.services.livelink_integrations import (
     derive_broker_status,
     derive_group_status,
@@ -76,14 +78,24 @@ from app.services.livelink_service import LiveLinkService
 from app.services.livelink_sources.base import Capability
 from app.services.livelink_sources.generic_mqtt import GenericMqttModule
 from app.services.livelink_sources.presets import PRESETS
+from app.services.livelink_sources.presets.contents import (
+    ReadingLines,
+    checked_contents,
+    effective_contents,
+    reading_lines,
+)
 from app.services.livelink_sources.presets.sensors import (
     create_sensor,
+    fill_key_lines,
     reading_of,
     reject_foreign_preset_key,
-    rename_sensor_parameters,
 )
 from app.services.livelink_sources.registry import default_registry
-from app.services.mqtt_subscriber import MqttNotConfiguredError, mqtt_subscriber
+from app.services.mqtt_subscriber import (
+    DiscoveryBusyError,
+    MqttNotConfiguredError,
+    mqtt_subscriber,
+)
 from app.services.oidc import MASKED_SECRET_PLACEHOLDER
 from app.services.sd_backfill_service import SdBackfillService
 from app.services.settings_service import (
@@ -293,20 +305,28 @@ async def _device_responses(
     whole feature exists to remove, one layer up from where it was removed.
 
     `online` is `device_is_online`, the integrations card's rule (G5b-58).
+    `tank_contents` is `effective_contents`, so a sensor stored with none
+    reads as what the server takes it to hold. Worked out before the
+    response reads the stored value: both log an unknown one under one key,
+    and the first line should say what's actually served.
     """
     service = LiveLinkService(db)
     unreadable = await service.movement_unreadable_device_ids(devices)
     timeout = await service.get_device_offline_timeout_minutes() if devices else 0
     now = utc_now()
-    return [
-        LiveLinkDeviceResponse.model_validate(d).model_copy(
-            update={
-                "movement_unreadable": d.device_id in unreadable,
-                "online": device_is_online(d, timeout, now),
-            }
+    responses: list[LiveLinkDeviceResponse] = []
+    for d in devices:
+        contents = effective_contents(d)
+        responses.append(
+            LiveLinkDeviceResponse.model_validate(d).model_copy(
+                update={
+                    "movement_unreadable": d.device_id in unreadable,
+                    "online": device_is_online(d, timeout, now),
+                    "tank_contents": contents,
+                }
+            )
         )
-        for d in devices
-    ]
+    return responses
 
 
 async def _device_response(db: AsyncSession, device: LiveLinkDevice) -> LiveLinkDeviceResponse:
@@ -359,16 +379,18 @@ async def update_device(
     current_user: User | None = Depends(require_auth),
 ):
     """
-    Update a device (label, VIN link, enabled status).
+    Update a device (label, VIN link, enabled status, a sensor's tank contents).
 
     **Security:**
     - Owner of the device's CURRENT linked vehicle, and -- when relinking -- of
       the TARGET vehicle too (D-5 both-VIN check). Unlinked devices are admin-only.
+    - Tank contents are admin-only: a change between a supply and a holding
+      tank rewrites the level's alert lines, which only an admin may edit.
     """
     # Authorise against the current link first.
     device = await _get_device_for_owner_or_404(db, device_id, current_user)
-    # Read before `service.update_device`, which commits.
-    old_label = device.label
+    if "tank_contents" in updates.model_fields_set and not acts_as_admin(current_user):
+        raise HTTPException(status_code=403, detail="Only an admin can change a tank's contents")
 
     # Relink: the target VIN must also be owned by the caller, else a user could
     # attach a device to a vehicle they don't own (cross-tenant telemetry).
@@ -388,12 +410,6 @@ async def update_device(
 
     if not device:
         raise HTTPException(status_code=404, detail=f"Device {device_id} not found")
-
-    # A preset sensor's readings are named after it ("Front tank level").
-    preset = PRESETS.get(device.preset_key or "")
-    if preset is not None and old_label and device.label != old_label:
-        await rename_sensor_parameters(db, preset, device, old_label)
-        await db.commit()
 
     return await _device_response(db, device)
 
@@ -597,13 +613,43 @@ async def get_parameter(
 _BOUNDED_PERCENT_CLASSES = frozenset({"percentage", "power_factor", "propane", "battery"})
 
 
-def _check_alert_lines(param: LiveLinkParameter, lines: dict[str, float | None]) -> None:
+#: The alert lines an update can set, as named on the model and the schema.
+#: `_check_alert_lines` reports the first bad one in this order.
+_ALERT_LINES = tuple(LINE_COLUMN.values())
+
+
+def _off_kind_line(lines: dict[str, float | None], fill: ReadingLines | None) -> str | None:
+    """The first line set on the wrong side of a preset sensor's level, if any.
+
+    A level (`fill`) only takes its kind's lines: Low and Critical for a
+    supply, High and Critical for a holding tank. Clearing one is always fine.
+    """
+    if fill is None:
+        return None
+    offered = fill.offered_columns()
+    return next(
+        (name for name, line in lines.items() if line is not None and name not in offered), None
+    )
+
+
+def _check_alert_lines(
+    param: LiveLinkParameter, lines: dict[str, float | None], fill: ReadingLines | None
+) -> None:
     """Refuse lines no value could sensibly cross. Raises 422.
 
-    A fill-like percentage's lines stay within 0 to 100, and the critical line
-    sits below the low one, taking whichever of the two this update leaves
-    stored.
+    A preset sensor's level (`fill`) only takes its kind's lines
+    (`_off_kind_line`), so a form loaded before a flip can't put a low line on
+    a waste tank. A fill-like percentage's lines stay within 0 to 100. Each
+    critical line sits past its warning one: critical_min below warning_min,
+    critical_max above warning_max, taking whichever of each pair this update
+    leaves stored. NaN and infinity never get here: the schema refuses them.
     """
+    off_kind = _off_kind_line(lines, fill)
+    if fill is not None and off_kind is not None:
+        raise HTTPException(
+            status_code=422,
+            detail=f"This tank's level takes {' and '.join(fill.offered_columns())}, not {off_kind}",
+        )
     if param.unit == "%" and param.param_class in _BOUNDED_PERCENT_CLASSES:
         for name, line in lines.items():
             if line is not None and not 0 <= line <= 100:
@@ -612,6 +658,10 @@ def _check_alert_lines(param: LiveLinkParameter, lines: dict[str, float | None])
     critical = lines.get("critical_min", param.critical_min)
     if low is not None and critical is not None and critical >= low:
         raise HTTPException(status_code=422, detail="critical_min must be below warning_min")
+    high = lines.get("warning_max", param.warning_max)
+    critical_high = lines.get("critical_max", param.critical_max)
+    if high is not None and critical_high is not None and critical_high <= high:
+        raise HTTPException(status_code=422, detail="critical_max must be above warning_max")
 
 
 @router.put("/parameters/{param_key}", response_model=LiveLinkParameterResponse)
@@ -643,11 +693,14 @@ async def update_parameter(
         param.icon = updates.icon
     # An explicit null switches a line off; an omitted one stays as it is.
     lines = {
-        name: getattr(updates, name)
-        for name in ("warning_min", "critical_min", "warning_max")
-        if name in updates.model_fields_set
+        name: getattr(updates, name) for name in _ALERT_LINES if name in updates.model_fields_set
     }
-    _check_alert_lines(param, lines)
+    # A preset sensor's level takes only its contents' lines.
+    fill = await fill_key_lines(db, param_key) if lines else None
+    _check_alert_lines(param, lines, fill)
+    if any(getattr(param, name) != line for name, line in lines.items()):
+        # The band stays: these lines are on the same side as the old ones.
+        await clear_hold(db, LiveLinkParameter.id == param.id, clear_band=False)
     for name, line in lines.items():
         setattr(param, name, line)
     if updates.display_order is not None:
@@ -658,6 +711,22 @@ async def update_parameter(
         param.archive_only = updates.archive_only
     if updates.storage_interval_seconds is not None:
         param.storage_interval_seconds = updates.storage_interval_seconds
+
+    if lines:
+        # Checked again after the write: a contents flip may have committed
+        # since the check above. Ours is in now, so the flip can't land in
+        # between any more: PostgreSQL made our UPDATE wait for its row lock,
+        # and SQLite lets no other writer in after our first write.
+        await db.flush()
+        if _off_kind_line(lines, await fill_key_lines(db, param_key)) is not None:
+            await db.rollback()
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "This tank's contents changed while its alert lines were being saved. "
+                    "Reload and try again."
+                ),
+            )
 
     await db.commit()
     await db.refresh(param)
@@ -1443,11 +1512,13 @@ async def get_device_readings(
             values[param_key] = (value, timestamp)
 
     preset = PRESETS.get(device.preset_key or "")
+    contents = effective_contents(device)
     readings: list[DeviceReading] = []
     for key in param_keys:
         parameter = parameters.get(key)
         value, timestamp = values.get(key, (None, None))
         reading = reading_of(key, preset)
+        lines = reading_lines(preset, reading, contents) if preset and reading else None
         readings.append(
             DeviceReading(
                 param_key=key,
@@ -1460,7 +1531,9 @@ async def get_device_readings(
                 max_value=reading.max_value if reading else None,
                 warning_min=parameter.warning_min if parameter else None,
                 critical_min=parameter.critical_min if parameter else None,
-                alert_lines=list(reading.alert_lines) if reading else [],
+                warning_max=parameter.warning_max if parameter else None,
+                critical_max=parameter.critical_max if parameter else None,
+                alert_lines=list(lines.alert_lines) if lines else [],
             )
         )
 
@@ -1704,9 +1777,11 @@ async def discover_topics(
 ) -> list[dict[str, str]]:
     """Listen briefly and report what the broker is publishing.
 
-    409 when a run is already going or MQTT can't connect as configured (off,
-    no broker host), 502 with the broker's message when it refuses or can't be
-    reached.
+    409 when a run is already going, which clears once it ends, so a caller
+    can wait and ask again. 503 when MQTT can't connect as configured (off, no
+    broker host, a password it can't read), which asking again won't fix. 502
+    with the broker's message when it refuses or can't be reached, and with
+    the error when the listen fails some other way.
     """
     import aiomqtt
 
@@ -1714,10 +1789,17 @@ async def discover_topics(
         return await mqtt_subscriber.discover_topics(
             prefix=body.prefix, seconds=min(body.seconds, 60)
         )
-    except (RuntimeError, MqttNotConfiguredError) as exc:
+    except DiscoveryBusyError as exc:
         raise HTTPException(409, str(exc)) from exc
+    except MqttNotConfiguredError as exc:
+        # Not a 409: the add-sensor form retries a 409, and this one won't clear.
+        raise HTTPException(503, str(exc)) from exc
     except aiomqtt.MqttError as exc:
         raise HTTPException(502, f"MQTT broker: {exc}") from exc
+    except RuntimeError as exc:
+        # aiomqtt and asyncio raise their own. Those used to read as a 409, "busy,
+        # ask again", and a bare 500 would hide what went wrong.
+        raise HTTPException(502, f"MQTT listen failed: {exc}") from exc
 
 
 @router.get("/presets", response_model=list[PresetInfo])
@@ -1742,6 +1824,8 @@ async def list_presets(
                 )
                 for r in p.readings
             ],
+            contents=list(p.contents),
+            default_contents=p.default_contents,
         )
         for p in PRESETS.values()
     ]
@@ -1780,10 +1864,12 @@ async def apply_preset(
         raise HTTPException(
             status_code=422, detail=f"A topic is required for: {', '.join(missing)}"
         )
+    # Omitted or null is the preset's default, so an old client keeps working.
+    contents = checked_contents(preset, body.contents)
 
     vin = await _resolve_new_device_vin(db, body.vin, current_user)
     try:
-        device = await create_sensor(db, preset, body.label, vin, body.topics)
+        device = await create_sensor(db, preset, body.label, vin, body.topics, contents)
         await db.commit()
     except IntegrityError:
         # Two applies at once read the same free index (or topic), and the

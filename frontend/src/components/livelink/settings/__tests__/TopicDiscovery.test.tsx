@@ -50,11 +50,13 @@ describe('TopicDiscovery', () => {
   })
 
   it.each([
-    [409, 'MQTT is switched off. Turn it on to discover topics.'],
+    [409, 'A discovery run is already in progress'],
     [502, 'MQTT broker: [Errno 111] Connection refused'],
+    [503, 'MQTT is off; turn it on in the Mosquitto settings'],
   ])("shows the server's reason for a %i", async (status, detail) => {
-    // The route says what is wrong (MQTT off, no host, a password it can't
-    // read, the broker refusing), and a generic line would throw that away.
+    // The route says what is wrong (a listen already running, MQTT off, no
+    // host, a password it can't read, the broker refusing), and a generic
+    // line would throw that away.
     discoverTopics.mockRejectedValue(httpError(status, detail))
     render(<TopicDiscovery />)
 

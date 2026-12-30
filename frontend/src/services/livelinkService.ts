@@ -135,10 +135,13 @@ export const livelinkService = {
 
   /** Listen briefly and report what the broker is publishing. */
   async discoverTopics(prefix: string, seconds = 15): Promise<DiscoveredTopic[]> {
-    const response = await api.post<DiscoveredTopic[]>('/livelink/topic-discovery', {
-      prefix,
-      seconds,
-    })
+    const response = await api.post<DiscoveredTopic[]>(
+      '/livelink/topic-discovery',
+      { prefix, seconds },
+      // It answers once the listen ends. Well past that it's stuck, and the
+      // add-sensor form can't add while it waits.
+      { timeout: (seconds + 20) * 1000 },
+    )
     return response.data
   },
 

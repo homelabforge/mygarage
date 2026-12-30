@@ -246,6 +246,30 @@ describe('VendorSearch stale results (G-3)', () => {
     expect(screen.getByText('Maaco')).toBeInTheDocument()
   })
 
+  it('a search the text moved off stays dropped, even when the text comes back before the next one answers', async () => {
+    // Guard on the effect cleanup's drop: the old answer lands in the debounce gap,
+    // when its text matches again and no newer search has begun to stale it.
+    const slow = deferred<SearchResponse>()
+    const next = deferred<SearchResponse>()
+    get.mockReturnValueOnce(slow.promise).mockReturnValueOnce(next.promise)
+    render(<VendorSearch id="vendor" onSelect={vi.fn()} />)
+    type('Ma')
+    await wait(300)
+    type('Maa')
+    type('Ma')
+    await act(async () => {
+      slow.resolve(found(MAVIS))
+    })
+    expect(screen.queryByText('Mavis')).not.toBeInTheDocument()
+    await wait(300)
+    await act(async () => {
+      next.resolve(found(MAACO))
+    })
+    expect(screen.getByText('Maaco')).toBeInTheDocument()
+    expect(screen.queryByText('Mavis')).not.toBeInTheDocument()
+    expect(get).toHaveBeenCalledTimes(2)
+  })
+
   it('a failed search says so instead of "No vendors found"', async () => {
     // The catch emptied the list, which read as no vendors.
     get.mockRejectedValueOnce(new Error('network down'))

@@ -1,7 +1,8 @@
 """The live status says which alert line each reading is past.
 
-The tank card colours its fill by it: amber below low, red below critical. The
-band comes from the server, so the page never re-derives the rule.
+The tank card colours its fill by it: amber below low, red below critical, and
+for a holding tank amber above high, red above critical. The band comes from
+the server, so the page never re-derives the rule.
 """
 
 from datetime import timedelta
@@ -10,6 +11,7 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import delete
 
+from app.constants.livelink_vocab import LINE_COLUMN
 from app.utils.datetime_utils import utc_now
 
 _PREFIX = "ALERTLINE_"
@@ -37,17 +39,20 @@ async def _clean(db_session):
 
 
 async def _values(client, auth_headers, db_session, vin, rows) -> dict[str, dict]:
-    """Seed (key, value, warning_min, critical_min) rows; return latest_values by key."""
+    """Seed (key, value, *lines) rows; return latest_values by key.
+
+    The lines run warning_min, critical_min, warning_max, critical_max, and
+    any left off the end are unset.
+    """
     from app.models.livelink_parameter import LiveLinkParameter
     from app.models.vehicle_telemetry import VehicleTelemetryLatest
 
     at = utc_now() - timedelta(minutes=1)
-    for key, value, low, critical in rows:
+    for key, value, *lines in rows:
         db_session.add(
             LiveLinkParameter(
                 param_key=f"{_PREFIX}{key}",
-                warning_min=low,
-                critical_min=critical,
+                **dict(zip(LINE_COLUMN.values(), lines, strict=False)),
                 show_on_dashboard=True,
                 archive_only=False,
             )
@@ -56,7 +61,11 @@ async def _values(client, auth_headers, db_session, vin, rows) -> dict[str, dict
             VehicleTelemetryLatest(vin=vin, param_key=f"{_PREFIX}{key}", value=value, timestamp=at)
         )
     await db_session.commit()
+    return await _status(client, auth_headers, vin)
 
+
+async def _status(client, auth_headers, vin) -> dict[str, dict]:
+    """The real status endpoint's latest_values, by key without the prefix."""
     response = await client.get(f"/api/vehicles/{vin}/livelink/status", headers=auth_headers)
     assert response.status_code == 200
     return {
@@ -108,3 +117,32 @@ async def test_a_critical_line_alone_puts_a_value_in_warning(
 
     assert (values["BELOW"]["alert_band"], values["BELOW"]["in_warning"]) == ("critical", True)
     assert (values["ABOVE"]["alert_band"], values["ABOVE"]["in_warning"]) == (None, False)
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_a_value_past_critical_max_is_critical_high(
+    client, auth_headers, db_session, test_vehicle
+):
+    """A holding tank nearly full is past its red line, and says where both lines are."""
+    values = await _values(
+        client,
+        auth_headers,
+        db_session,
+        test_vehicle["vin"],
+        [
+            ("GREY_FULL", 95.0, None, None, 75.0, 90.0),
+            ("GREY_HIGH", 80.0, None, None, 75.0, 90.0),
+            ("GREY_OK", 40.0, None, None, 75.0, 90.0),
+        ],
+    )
+
+    shown = {
+        key: (v["alert_band"], v["in_warning"], v["warning_max"], v["critical_max"])
+        for key, v in values.items()
+    }
+    assert shown == {
+        "GREY_FULL": ("critical_high", True, 75.0, 90.0),
+        "GREY_HIGH": ("high", True, 75.0, 90.0),
+        "GREY_OK": (None, False, 75.0, 90.0),
+    }

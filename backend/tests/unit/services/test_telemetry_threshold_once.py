@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.livelink_parameter import LiveLinkParameter
@@ -53,6 +54,7 @@ async def make_param(db_session: AsyncSession):
         param_key: str = LEVEL,
         warning_min: float | None = 25.0,
         critical_min: float | None = 10.0,
+        **high_lines: float,
     ) -> LiveLinkParameter:
         param = LiveLinkParameter(
             param_key=param_key,
@@ -61,6 +63,7 @@ async def make_param(db_session: AsyncSession):
             param_class="propane",
             warning_min=warning_min,
             critical_min=critical_min,
+            **high_lines,
             show_on_dashboard=True,
             archive_only=False,
             storage_interval_seconds=300,
@@ -242,3 +245,65 @@ class TestCooldownModeKnowsCritical:
 
         assert param.alert_state is None
         assert param.warning_last_notified_at is not None
+
+    async def test_a_wican_reading_past_critical_max_says_critical_high(
+        self, db_session, vin, make_param, monkeypatch
+    ):
+        await make_param(
+            param_key="THRESHONCE-GREY",
+            warning_min=None,
+            critical_min=None,
+            warning_max=75.0,
+            critical_max=90.0,
+        )
+        mock = _dispatcher(monkeypatch)
+
+        await TelemetryService(db_session).check_thresholds(vin, "THRESHONCE-GREY", 95.0)
+
+        assert _sent(mock) == [("critical_high", 90.0)]
+
+
+#: A grey tank: it warns as it fills.
+HOLDING = {"warning_min": None, "critical_min": None, "warning_max": 75.0, "critical_max": 90.0}
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+class TestHoldingTank:
+    async def test_high_then_critical_then_back_notifies_twice_until_rearmed(
+        self, db_session, vin, make_param, monkeypatch
+    ):
+        """Back under critical is a recovery, not another high alert."""
+        param = await make_param(**HOLDING)
+        mock = _dispatcher(monkeypatch)
+        svc = TelemetryService(db_session)
+
+        for level in (80.0, 95.0, 85.0, 80.0, 70.0):
+            await svc.check_thresholds(vin, LEVEL, level, once=True)
+
+        assert _sent(mock) == [("high", 75.0), ("critical_high", 90.0)]
+        assert param.alert_state is None
+
+        await svc.check_thresholds(vin, LEVEL, 80.0, once=True)
+
+        assert _sent(mock)[2:] == [("high", 75.0)]
+
+    async def test_the_write_back_reaches_the_database(
+        self, db_session, vin, make_param, monkeypatch
+    ):
+        """Read from the row, not the identity map: the delivery is an UPDATE
+        in this session's transaction, and the session has to see it."""
+        param = await make_param(**HOLDING)
+        _dispatcher(monkeypatch)
+
+        await TelemetryService(db_session).check_thresholds(vin, LEVEL, 95.0, once=True)
+
+        stored = (
+            await db_session.execute(
+                select(LiveLinkParameter)
+                .where(LiveLinkParameter.id == param.id)
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one()
+        assert (stored.alert_state, stored.alert_retry_at) == ("critical_high", None)
+        assert stored.warning_last_notified_at is not None

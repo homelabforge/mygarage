@@ -198,3 +198,64 @@ async def test_only_preset_sensors_get_a_card(client, auth_headers, db_session, 
     )
 
     assert await _sensors(client, auth_headers, vin) == []
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_each_tank_says_what_it_holds(client, auth_headers, db_session, test_user, made):
+    """The card picks its picture from it. A sensor from before contents is
+    propane, and so is a value this build doesn't know (read leniently: the
+    status page stays up)."""
+    vin = await _vehicle(db_session, test_user)
+    n = next(_BLOCKS)
+    for offset, contents in enumerate(("grey_water", None, "diesel", "fresh_water"), start=1):
+        await _device(
+            db_session,
+            made,
+            vin,
+            f"mopeka-t{n + offset}",
+            preset_key="mopeka",
+            tank_contents=contents,
+            keys=[f"PROPANE_T{n + offset}_LEVEL_PCT"],
+        )
+
+    sensors = await _sensors(client, auth_headers, vin)
+
+    assert [s["tank_contents"] for s in sensors] == [
+        "grey_water",
+        "propane",
+        "propane",
+        "fresh_water",
+    ]
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_the_stale_key_is_the_rejected_count_when_mapped(
+    client, auth_headers, db_session, test_user, made
+):
+    """A newer non-zero rejected count says the level hasn't been measured
+    since (2c). A tank that doesn't map it has nothing to say, and a key mapped
+    by hand on it is never taken for it."""
+    vin = await _vehicle(db_session, test_user)
+    n = next(_BLOCKS)
+    await _device(
+        db_session,
+        made,
+        vin,
+        f"mopeka-t{n + 1}",
+        preset_key="mopeka",
+        keys=[f"PROPANE_T{n + 1}_LEVEL_PCT", f"PROPANE_T{n + 1}_REJECTED"],
+    )
+    await _device(
+        db_session,
+        made,
+        vin,
+        f"mopeka-t{n + 2}",
+        preset_key="mopeka",
+        keys=[f"PROPANE_T{n + 2}_LEVEL_PCT", f"HANDMADE{n}_REJECTED"],
+    )
+
+    sensors = await _sensors(client, auth_headers, vin)
+
+    assert [s["stale_key"] for s in sensors] == [f"PROPANE_T{n + 1}_REJECTED", None]

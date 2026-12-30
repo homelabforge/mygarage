@@ -375,6 +375,22 @@ class TestConvenienceMethods:
         assert f"Tank 1 level {direction}: 8.0 % vs threshold 10.0 %." in message
 
     @pytest.mark.asyncio
+    async def test_notify_livelink_threshold_alert_critical_high(self, dispatcher):
+        """A holding tank's urgent line reads apart from its high one."""
+        await dispatcher.notify_livelink_threshold_alert(
+            "KZ Durango",
+            "Grey tank level",
+            95.0,
+            "critical_high",
+            90.0,
+            "%",
+            ctx=RenderContext(units=IMPERIAL_PRESET, show_both=False),
+        )
+
+        message = dispatcher.dispatch.call_args.kwargs["message"]
+        assert "Grey tank level exceeded critical maximum: 95.0 % vs threshold 90.0 %." in message
+
+    @pytest.mark.asyncio
     async def test_notify_livelink_threshold_alert_converts_with_a_quantity(self, dispatcher):
         """With a quantity both numbers are canonical and read in the context's
         unit, show-both counterpart included; the stored unit is ignored. The

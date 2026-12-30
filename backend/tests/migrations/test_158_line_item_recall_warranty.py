@@ -16,11 +16,12 @@ from datetime import date
 from pathlib import Path
 
 import pytest
-from sqlalchemy import Connection, Engine, MetaData, inspect, text
+from sqlalchemy import Connection, Engine, inspect, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 import app.migrations as _m
+from tests.migrations._loader import metadata
 
 pytestmark = pytest.mark.migrations
 
@@ -39,18 +40,6 @@ def _load(name: str = _NAME) -> types.ModuleType:
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
-
-
-def _metadata() -> MetaData:
-    """Every model registered, so create_all builds the whole schema the FKs need."""
-    import app.models as models_pkg
-
-    for py in sorted(Path(models_pkg.__file__).parent.glob("*.py")):
-        if py.stem != "__init__":
-            importlib.import_module(f"app.models.{py.stem}")
-    from app.database import Base
-
-    return Base.metadata
 
 
 @contextmanager
@@ -290,7 +279,7 @@ def test_158_on_a_fresh_create_all_schema_is_a_no_op(
     engine_for_migration: tuple[str, Engine, str],
 ) -> None:
     _dialect, engine, _url = engine_for_migration
-    _metadata().create_all(engine)
+    metadata().create_all(engine)
     insp = inspect(engine)
     before_cols = [c["name"] for c in insp.get_columns(_ITEMS)]
     before_fks = sorted(tuple(fk["constrained_columns"]) for fk in insp.get_foreign_keys(_ITEMS))
@@ -313,7 +302,7 @@ def test_create_all_matches_the_migration(engine_for_migration: tuple[str, Engin
     runs create_all first.
     """
     _dialect, engine, _url = engine_for_migration
-    _metadata().create_all(engine)
+    metadata().create_all(engine)
     from app.models.recall import Recall
     from app.models.service_visit import ServiceVisit
     from app.models.vehicle import Vehicle

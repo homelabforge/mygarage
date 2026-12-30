@@ -870,9 +870,11 @@
     "tankLevelLow": "Füllstand {{level}} %, niedrig",
     "tankLevelCritical": "Füllstand {{level}} %, kritisch",
     "tankLevelHigh": "Füllstand {{level}} %, hoch",
+    "tankLevelOld": "Füllstand {{level}} %, zuletzt gemessen {{age}}",
     "tankLow": "Niedrig",
     "tankCritical": "Kritisch",
     "tankHigh": "Hoch",
+    "tankOld": "Alter Messwert",
     "lastReading": "Letzter Messwert {{age}}"
   },
   "noteList": {

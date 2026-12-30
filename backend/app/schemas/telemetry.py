@@ -6,7 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from app.schemas.livelink import DeviceStatusType, LenientECUStatus
+from app.constants.livelink_vocab import AlertLine
+from app.schemas.livelink import DeviceStatusType, LenientECUStatus, LenientTankContents
 
 # =============================================================================
 # Latest Value Schemas (for live dashboard)
@@ -25,12 +26,16 @@ class TelemetryLatestValue(BaseModel):
     # Display metadata
     warning_min: float | None = Field(default=None, description="Low warning threshold")
     warning_max: float | None = Field(default=None, description="High warning threshold")
+    critical_max: float | None = Field(
+        default=None, description="Urgent high threshold, above warning_max"
+    )
     in_warning: bool = Field(default=False, description="Whether value is outside thresholds")
-    alert_band: Literal["low", "critical", "high"] | None = Field(
+    alert_band: AlertLine | None = Field(
         default=None,
         description=(
             "Which alert line the value is past: below low, below critical (a "
-            "tank's red line, under low), or above high. None inside its lines."
+            "tank's red line, under low), above high, or above critical high "
+            "(a holding tank's red line, over high). None inside its lines."
         ),
     )
     show_on_dashboard: bool = Field(
@@ -73,6 +78,21 @@ class LiveSensor(BaseModel):
     last_seen: datetime | None = None
     fill_key: str | None = Field(
         default=None, description="The reading drawn as the tank's fill (its level), when mapped"
+    )
+    stale_key: str | None = Field(
+        default=None,
+        description=(
+            "The reading whose newer non-zero value says the fill hasn't been "
+            "measured since (rejected readings), when mapped"
+        ),
+    )
+    tank_contents: LenientTankContents = Field(
+        default=None,
+        description=(
+            "What the tank holds, which picks its picture and its level's alert "
+            "lines. A sensor stored with none, or with a value this version doesn't "
+            "know, reads as its preset's default."
+        ),
     )
     readings: list[LiveSensorReading] = Field(
         default_factory=list,

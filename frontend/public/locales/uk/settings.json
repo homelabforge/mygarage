@@ -477,6 +477,15 @@
     "otherReadingsHint": "Запропоновано на основі того, що брокер публікує поряд із рівнем. Залиште показання порожнім, щоб пропустити його.",
     "listeningForReadings": "Очікування інших показань цього датчика...",
     "readingTopicsRepeat": "Кожне показання потребує власного топіка.",
+    "tankContents": "Вміст",
+    "tankContentsFor": "Вміст бака {{name}}",
+    "tankContentsHint": "Перемикання між витратним і накопичувальним баком скидає його сповіщення про рівень.",
+    "tankContentsNames": {
+      "propane": "Пропан",
+      "fresh_water": "Чиста вода",
+      "grey_water": "Сіра вода",
+      "black_water": "Чорна вода"
+    },
     "noSensors": "Датчиків ще немає.",
     "renameSensor": "Перейменувати {{name}}",
     "deleteSensor": "Видалити {{name}}",
@@ -485,13 +494,15 @@
     "lastReading": "Останнє показання {{age}}",
     "readingOld": "(застаріле)",
     "alertsHeading": "Сповіщення",
-    "alertsHint": "Одне сповіщення щоразу, коли показання опускається нижче порогу. Залиште поріг порожнім, щоб вимкнути його.",
+    "alertsHintCross": "Одне сповіщення щоразу, коли показання перетинає поріг. Залиште поріг порожнім, щоб вимкнути його.",
     "alertLow": "Низький",
+    "alertHigh": "Високий",
     "alertCritical": "Критичний",
     "alertOff": "Вимкнено",
     "alertField": "{{reading}}: {{line}}",
     "alertRange": "Введіть від 0 до 100 або залиште порожнім.",
     "alertCriticalBelowLow": "Критичний поріг має бути нижчим за низький.",
+    "alertCriticalAboveHigh": "Критичний поріг має бути вищим за високий.",
     "saveAlerts": "Зберегти сповіщення",
     "alertsSaved": "Сповіщення збережено",
     "saveAlertsAction": "зберегти сповіщення",
@@ -505,7 +516,7 @@
     },
     "presets": {
       "mopeka": {
-        "description": "Датчики балонів пропану Mopeka Pro Check.",
+        "descriptionTanks": "Датчики баків Mopeka Pro Check: пропан, чиста, сіра або чорна вода.",
         "readings": {
           "LEVEL_PCT": "Рівень",
           "TEMP_C": "Температура",

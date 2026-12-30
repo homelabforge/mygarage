@@ -20,7 +20,12 @@ from app.models.odometer import OdometerRecord
 from app.models.vehicle_telemetry import VehicleTelemetry, VehicleTelemetryLatest
 from app.schemas.livelink import DeviceStatusType, ECUStatusType
 from app.services.livelink_sources.base import Capability
-from app.services.livelink_sources.presets.sensors import delete_sensor_readings
+from app.services.livelink_sources.presets import PRESETS
+from app.services.livelink_sources.presets.sensors import (
+    delete_sensor_readings,
+    rename_sensor_parameters,
+    stage_contents_change,
+)
 from app.services.livelink_sources.registry import default_registry
 from app.services.session_service import SessionService
 from app.services.settings_service import SettingsService
@@ -574,10 +579,23 @@ class LiveLinkService:
         is the SERVICE that maps it to NULL: if the schema coerced `""` to None
         the route could no longer tell "clear it" from "not supplied" and
         clearing would silently no-op.
+
+        ``tank_contents`` sets what a preset sensor's tank holds, and between a
+        supply and a holding tank resets its level's lines
+        (`stage_contents_change`, which raises 422 for contents the device's
+        preset doesn't offer and 409 when another change committed since this
+        request loaded the device; the schema refuses a null). Staged last, so
+        a ValueError from the checks above leaves nothing of it.
+
+        A preset sensor's rename carries into its readings' names
+        (`rename_sensor_parameters`). Everything here lands in one commit, so a
+        failure anywhere leaves the device, its contents and its level's lines
+        as they were.
         """
         device = await self.get_device_by_id(device_id)
         if not device:
             return None
+        old_label = device.label
 
         _refuse_torque_odometer_in_miles(device, changes)
 
@@ -632,6 +650,13 @@ class LiveLinkService:
                     "Normalise the stored data first, then change the parameter."
                 )
             device.odometer_param_key = resolved_key
+
+        preset = PRESETS.get(device.preset_key or "")
+        # A preset sensor's readings are named after it ("Front tank level").
+        if preset is not None and old_label and device.label != old_label:
+            await rename_sensor_parameters(self.db, preset, device, old_label)
+        if "tank_contents" in changes:
+            await stage_contents_change(self.db, preset, device, changes["tank_contents"])
 
         device.updated_at = utc_now()
         await self.db.commit()

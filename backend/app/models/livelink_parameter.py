@@ -42,12 +42,15 @@ class LiveLinkParameter(Base):
     critical_min: Mapped[float | None] = mapped_column(
         Float
     )  # Urgent alert below, under warning_min
+    critical_max: Mapped[float | None] = mapped_column(
+        Float
+    )  # Urgent alert above, over warning_max
     warning_last_notified_at: Mapped[datetime | None] = mapped_column(
         DateTime
     )  # Cooldown stamp — set only when a threshold notification is actually sent
-    # The band a notify-once reading last notified (low, critical, high), None
-    # when re-armed. See app/services/livelink_alerts.py.
-    alert_state: Mapped[str | None] = mapped_column(String(10))
+    # The band a notify-once reading last notified (low, critical, high,
+    # critical_high), None when re-armed. See app/services/livelink_alerts.py.
+    alert_state: Mapped[str | None] = mapped_column(String(20))
     # When a reading may try again after a send no service accepted. Any
     # reading, not just notify-once ones (R2).
     alert_retry_at: Mapped[datetime | None] = mapped_column(DateTime)

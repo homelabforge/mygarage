@@ -477,6 +477,15 @@
     "otherReadingsHint": "Zaproponowane na podstawie tego, co broker publikuje obok poziomu. Pozostaw odczyt pusty, aby go pominąć.",
     "listeningForReadings": "Nasłuchiwanie innych odczytów tego czujnika...",
     "readingTopicsRepeat": "Każdy odczyt potrzebuje własnego tematu.",
+    "tankContents": "Zawartość",
+    "tankContentsFor": "Zawartość zbiornika {{name}}",
+    "tankContentsHint": "Zmiana między zbiornikiem zasilającym a zbiornikiem na ścieki resetuje jego alerty poziomu.",
+    "tankContentsNames": {
+      "propane": "Propan",
+      "fresh_water": "Woda czysta",
+      "grey_water": "Woda szara",
+      "black_water": "Woda czarna"
+    },
     "noSensors": "Brak czujników.",
     "renameSensor": "Zmień nazwę: {{name}}",
     "deleteSensor": "Usuń {{name}}",
@@ -485,13 +494,15 @@
     "lastReading": "Ostatni odczyt {{age}}",
     "readingOld": "(stary)",
     "alertsHeading": "Alerty",
-    "alertsHint": "Jedno powiadomienie za każdym razem, gdy odczyt spadnie poniżej progu. Pozostaw próg pusty, aby go wyłączyć.",
+    "alertsHintCross": "Jedno powiadomienie za każdym razem, gdy odczyt przekroczy próg w którąkolwiek stronę. Pozostaw próg pusty, aby go wyłączyć.",
     "alertLow": "Niski",
+    "alertHigh": "Wysoki",
     "alertCritical": "Krytyczny",
     "alertOff": "Wył.",
     "alertField": "{{reading}}: {{line}}",
     "alertRange": "Wprowadź wartość od 0 do 100 lub pozostaw puste.",
     "alertCriticalBelowLow": "Próg krytyczny musi być niższy niż próg niski.",
+    "alertCriticalAboveHigh": "Próg krytyczny musi być wyższy niż próg wysoki.",
     "saveAlerts": "Zapisz alerty",
     "alertsSaved": "Zapisano alerty",
     "saveAlertsAction": "zapisać alertów",
@@ -505,7 +516,7 @@
     },
     "presets": {
       "mopeka": {
-        "description": "Czujniki zbiorników propanu Mopeka Pro Check.",
+        "descriptionTanks": "Czujniki zbiorników Mopeka Pro Check: propan, woda czysta, szara lub czarna.",
         "readings": {
           "LEVEL_PCT": "Poziom",
           "TEMP_C": "Temperatura",

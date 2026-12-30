@@ -691,7 +691,8 @@ COMPUTED_VOCAB: dict[tuple[str, str], tuple[str, str]] = {
     ),
     ("DeviceReading", "alert_lines"): (
         "app.routes.livelink_admin.get_device_readings",
-        "the code preset's typed alert lines, else none",
+        "the code preset's typed alert lines for the sensor's effective contents "
+        "(`reading_lines`), else none",
     ),
     ("FuelEfficiencyAlert", "code"): (
         "app.routes.analytics.build_fuel_alerts",
@@ -724,6 +725,14 @@ COMPUTED_VOCAB: dict[tuple[str, str], tuple[str, str]] = {
     ("PackItemPlan", "skip_code"): (
         "app.services.maintenance_service._plan_item",
         "two rules, or the engine's own data-gap reason (`_DATA_GAP_REASONS`)",
+    ),
+    ("PresetInfo", "contents"): (
+        "app.routes.livelink_admin.list_presets",
+        "the code preset's typed contents tuple, else empty",
+    ),
+    ("PresetInfo", "default_contents"): (
+        "app.routes.livelink_admin.list_presets",
+        "the code preset's typed default, else None",
     ),
     ("PolicyHistoryEntry", "status"): (
         "app.services.insurance_service.InsuranceService.history",
@@ -847,6 +856,7 @@ VOCABULARY_NAMESAKES = (
     "anchor_kind",
     "wheel_layout",
     "resolved_via",
+    "tank_contents",
 )
 #: Namesakes that carry something else: (model, field) -> what they carry.
 FREE_TEXT_NAMESAKES: dict[tuple[str, str], str] = {
@@ -1003,6 +1013,23 @@ def test_the_recall_resolved_via_reads_leniently():
     info = by_name["RecallResponse"].model_fields["resolved_via"]
     assert _vocabulary(info.annotation) == {"manual", "service_visit"}
     assert _reads_leniently(info)
+
+
+def test_the_tank_contents_reads_leniently():
+    """livelink_devices.tank_contents has no CHECK, so a value a downgrade or
+    a hand edit left there can't 500 the response (R1-F6). The routes serve
+    the preset's default for it (`effective_contents`); this reader is the
+    backstop behind them."""
+    by_name = {model.__name__: model for model in RESPONSE_MODELS}
+    for model in ("LiveSensor", "LiveLinkDeviceResponse"):
+        info = by_name[model].model_fields["tank_contents"]
+        assert _vocabulary(info.annotation) == {
+            "propane",
+            "fresh_water",
+            "grey_water",
+            "black_water",
+        }, model
+        assert _reads_leniently(info), model
 
 
 def test_vocabulary_namesakes_reach_a_literal():

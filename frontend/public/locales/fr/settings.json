@@ -476,6 +476,15 @@
     "otherReadingsHint": "Suggérés d’après ce que le broker publie à côté du niveau. Laissez un relevé vide pour l’ignorer.",
     "listeningForReadings": "Écoute des autres relevés de ce capteur…",
     "readingTopicsRepeat": "Chaque relevé doit avoir son propre topic.",
+    "tankContents": "Contenu",
+    "tankContentsFor": "Contenu de {{name}}",
+    "tankContentsHint": "Passer d’un réservoir d’alimentation à un réservoir de rétention réinitialise ses alertes de niveau.",
+    "tankContentsNames": {
+      "propane": "Propane",
+      "fresh_water": "Eau propre",
+      "grey_water": "Eaux grises",
+      "black_water": "Eaux noires"
+    },
     "noSensors": "Aucun capteur pour le moment.",
     "renameSensor": "Renommer {{name}}",
     "deleteSensor": "Supprimer {{name}}",
@@ -484,13 +493,15 @@
     "lastReading": "Dernier relevé {{age}}",
     "readingOld": "(ancien)",
     "alertsHeading": "Alertes",
-    "alertsHint": "Une notification chaque fois qu’un relevé passe sous un seuil. Laissez un seuil vide pour le désactiver.",
+    "alertsHintCross": "Une notification chaque fois qu’un relevé franchit un seuil. Laissez un seuil vide pour le désactiver.",
     "alertLow": "Bas",
+    "alertHigh": "Haut",
     "alertCritical": "Critique",
     "alertOff": "Désactivé",
     "alertField": "{{reading}} : {{line}}",
     "alertRange": "Saisissez une valeur de 0 à 100, ou laissez vide.",
     "alertCriticalBelowLow": "Le seuil critique doit être inférieur au seuil bas.",
+    "alertCriticalAboveHigh": "Le seuil critique doit être supérieur au seuil haut.",
     "saveAlerts": "Enregistrer les alertes",
     "alertsSaved": "Alertes enregistrées",
     "saveAlertsAction": "d’enregistrer les alertes",
@@ -504,7 +515,7 @@
     },
     "presets": {
       "mopeka": {
-        "description": "Capteurs de réservoir de propane Mopeka Pro Check.",
+        "descriptionTanks": "Capteurs de réservoir Mopeka Pro Check : propane, eau propre, eaux grises ou eaux noires.",
         "readings": {
           "LEVEL_PCT": "Niveau",
           "TEMP_C": "Température",

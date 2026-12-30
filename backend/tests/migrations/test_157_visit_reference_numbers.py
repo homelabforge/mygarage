@@ -11,9 +11,10 @@ import types
 from pathlib import Path
 
 import pytest
-from sqlalchemy import Engine, MetaData, inspect, text
+from sqlalchemy import Engine, inspect, text
 
 import app.migrations as _m
+from tests.migrations._loader import metadata
 
 pytestmark = pytest.mark.migrations
 
@@ -29,18 +30,6 @@ def _load(name: str = _NAME) -> types.ModuleType:
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
-
-
-def _metadata() -> MetaData:
-    """Every model registered, so create_all builds the whole schema the FKs need."""
-    import app.models as models_pkg
-
-    for py in sorted(Path(models_pkg.__file__).parent.glob("*.py")):
-        if py.stem != "__init__":
-            importlib.import_module(f"app.models.{py.stem}")
-    from app.database import Base
-
-    return Base.metadata
 
 
 def _make_156_visits(engine: Engine) -> None:
@@ -97,7 +86,7 @@ def test_157_on_a_fresh_create_all_schema_is_a_no_op(
     engine_for_migration: tuple[str, Engine, str],
 ) -> None:
     _dialect, engine, _url = engine_for_migration
-    _metadata().create_all(engine)
+    metadata().create_all(engine)
     before = [c["name"] for c in inspect(engine).get_columns("service_visits")]
     assert set(_COLUMNS) <= set(before)
     _load().upgrade(engine)

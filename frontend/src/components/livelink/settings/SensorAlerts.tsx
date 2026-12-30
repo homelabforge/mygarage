@@ -1,5 +1,6 @@
 import { useId, useState } from 'react'
 import type { ReactElement } from 'react'
+import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -8,24 +9,58 @@ import { getActiveDecimalMark } from '@/constants/i18n'
 import { livelinkService } from '@/services/livelinkService'
 import type { DeviceReading, LiveLinkParameterUpdate } from '@/types/livelink'
 import { parseDecimalInput, toInputText } from '@/utils/decimalInput'
-import { getActionErrorMessage } from '@/utils/httpErrorHandler'
+import { getActionErrorMessage, parseApiError } from '@/utils/httpErrorHandler'
 import { sensorReadingName } from '@/utils/sensorReadings'
 import { getParamDisplayName } from '@/utils/telemetryUnits'
 
 /**
- * One preset sensor's alert lines: a tank's level warns below Low and again
- * below Critical, its battery below Low. Set per sensor, so two tanks can
- * differ.
+ * One preset sensor's alert lines, whichever the server offers per reading:
+ * a supply tank's level (propane, fresh water) warns below Low and again
+ * below Critical, a holding tank's (grey, black water) above High and again
+ * above Critical, and the battery below Low. Set per sensor, so two tanks can
+ * differ. A row only ever holds one pair, so its two "Critical"s never meet.
  *
  * The lines colour the Live tab's tank card, and the server sends one
- * notification each time a reading drops below one (it re-arms once the
- * reading is back clear, after a refill). Only percent readings offer lines,
- * so a field takes 0 to 100 as typed. A blank field switches its line off.
+ * notification each time a reading crosses one (it re-arms once the reading
+ * is back clear). Only percent readings offer lines, so a field takes 0 to
+ * 100 as typed. A blank field switches its line off.
  */
 
 type Line = NonNullable<DeviceReading['alert_lines']>[number]
 
-const FIELD = { low: 'warning_min', critical: 'critical_min' } as const
+/** Where each line is stored, on the reading and on the parameter update. */
+const FIELD = {
+  low: 'warning_min',
+  critical: 'critical_min',
+  high: 'warning_max',
+  critical_high: 'critical_max',
+} as const satisfies Record<Line, keyof DeviceReading & keyof LiveLinkParameterUpdate>
+
+/** A line's name beside its field. Literal keys, so the i18n gate sees each one. */
+function lineName(line: Line, t: TFunction): string {
+  switch (line) {
+    case 'low':
+      return t('integrations.alertLow')
+    case 'high':
+      return t('integrations.alertHigh')
+    case 'critical':
+    case 'critical_high':
+      return t('integrations.alertCritical')
+  }
+}
+
+/** Each critical line sits past its warning one: below Low, above High. */
+// Mirrors `_check_alert_lines` in routes/livelink_admin.py, so the form says so before the save.
+function orderProblem(parsed: ReadonlyArray<{ line: Line; value: number | null }>, t: TFunction): string | null {
+  const value = (line: Line): number | null | undefined => parsed.find((p) => p.line === line)?.value
+  const low = value('low')
+  const critical = value('critical')
+  if (low != null && critical != null && critical >= low) return t('integrations.alertCriticalBelowLow')
+  const high = value('high')
+  const criticalHigh = value('critical_high')
+  if (high != null && criticalHigh != null && criticalHigh <= high) return t('integrations.alertCriticalAboveHigh')
+  return null
+}
 
 interface Props {
   readings: DeviceReading[]
@@ -33,6 +68,11 @@ interface Props {
   sensorLabel?: string
   /** Called after a save, so the block reloads the readings. */
   onSaved: () => void
+  /**
+   * Called when a save answers 409: the tank's contents changed under it, so
+   * the block reloads the readings and the fields come back to the server's.
+   */
+  onStale: () => void
 }
 
 /** What each field shows, keyed `${param_key}:${line}`. */
@@ -68,7 +108,7 @@ function parseLine(text: string): number | null | 'invalid' {
   return result.value
 }
 
-export default function SensorAlerts({ readings, sensorLabel, onSaved }: Props): ReactElement | null {
+export default function SensorAlerts({ readings, sensorLabel, onSaved, onStale }: Props): ReactElement | null {
   const { t } = useTranslation('settings')
   const headingId = useId()
   const fieldIdPrefix = useId()
@@ -78,6 +118,8 @@ export default function SensorAlerts({ readings, sensorLabel, onSaved }: Props):
   // reader's way, and it's the stored number that's sent, never their text.
   const [edited, setEdited] = useState<ReadonlySet<string>>(() => new Set())
   const [saveError, setSaveError] = useState<string | null>(null)
+  // A 409's message has to outlive the reload it asks for, which re-seeds.
+  const [keepErrorOnReload, setKeepErrorOnReload] = useState(false)
   const [busy, setBusy] = useState(false)
 
   // New readings (after a save, a rename, a relink) show what the server
@@ -88,7 +130,8 @@ export default function SensorAlerts({ readings, sensorLabel, onSaved }: Props):
     setSeen(readings)
     setDrafts(draftsFor(readings))
     setEdited(new Set())
-    setSaveError(null)
+    if (keepErrorOnReload) setKeepErrorOnReload(false)
+    else setSaveError(null)
   }
 
   const rows = readings.flatMap((reading) => {
@@ -99,17 +142,14 @@ export default function SensorAlerts({ readings, sensorLabel, onSaved }: Props):
       const key = draftKey(reading.param_key, line)
       return { line, value: edited.has(key) ? parseLine(drafts[key] ?? '') : (reading[FIELD[line]] ?? null) }
     })
-    let problem: string | null = null
+    let problem: string | null
     // Sent on save: only a valid change.
     let update: LiveLinkParameterUpdate | null = null
     if (!parsed.every(isSettable)) {
       problem = t('integrations.alertRange')
     } else {
-      const low = parsed.find((p) => p.line === 'low')?.value
-      const critical = parsed.find((p) => p.line === 'critical')?.value
-      if (low != null && critical != null && critical >= low) {
-        problem = t('integrations.alertCriticalBelowLow')
-      } else if (parsed.some(({ line, value }) => value !== (reading[FIELD[line]] ?? null))) {
+      problem = orderProblem(parsed, t)
+      if (problem === null && parsed.some(({ line, value }) => value !== (reading[FIELD[line]] ?? null))) {
         update = {}
         for (const { line, value } of parsed) update[FIELD[line]] = value
       }
@@ -133,6 +173,10 @@ export default function SensorAlerts({ readings, sensorLabel, onSaved }: Props):
       onSaved()
     } catch (error) {
       setSaveError(getActionErrorMessage(error, t('integrations.saveAlertsAction')))
+      if (parseApiError(error).status === 409) {
+        setKeepErrorOnReload(true)
+        onStale()
+      }
     } finally {
       setBusy(false)
     }
@@ -144,7 +188,7 @@ export default function SensorAlerts({ readings, sensorLabel, onSaved }: Props):
         <h5 id={headingId} className="text-xs font-semibold text-text">
           {t('integrations.alertsHeading')}
         </h5>
-        <p className="text-xs text-text-mute">{t('integrations.alertsHint')}</p>
+        <p className="text-xs text-text-mute">{t('integrations.alertsHintCross')}</p>
       </div>
 
       {rows.map(({ reading, lines, name, problem }) => (
@@ -153,21 +197,21 @@ export default function SensorAlerts({ readings, sensorLabel, onSaved }: Props):
           <div className="flex flex-wrap items-start gap-x-4 gap-y-1">
             <span className="flex h-input-sm w-20 items-center text-sm text-text">{name}</span>
             {lines.map((line) => {
-              const lineName = line === 'low' ? t('integrations.alertLow') : t('integrations.alertCritical')
+              const label = lineName(line, t)
               const key = draftKey(reading.param_key, line)
               const inputId = `${fieldIdPrefix}-${key}`
               return (
                 <div key={line} className="flex items-start gap-1.5 text-xs text-text-mute">
                   {/* Paired by id, not wrapped, so NumberInput's hint stays out of the label. */}
                   <label htmlFor={inputId} className="flex h-input-sm items-center">
-                    {lineName}
+                    {label}
                   </label>
                   {/* The control (first child) gets the 5rem; the hint under it gets its own width. */}
                   <div className="flex shrink-0 flex-col [&>:first-child]:w-20">
                     <NumberInput
                       id={inputId}
                       size="sm"
-                      aria-label={t('integrations.alertField', { reading: name, line: lineName })}
+                      aria-label={t('integrations.alertField', { reading: name, line: label })}
                       placeholder={t('integrations.alertOff')}
                       suffix={reading.unit ?? undefined}
                       invalid={problem !== null}

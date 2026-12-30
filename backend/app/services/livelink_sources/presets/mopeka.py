@@ -1,4 +1,8 @@
-"""One Mopeka Pro Check propane sensor.
+"""One Mopeka Pro Check tank sensor.
+
+What the tank holds (propane, fresh, grey or black water) is the sensor's own
+setting (`contents.py`); the readings are the same for every one, and so is
+everything below. The level's alert lines follow the contents.
 
 Mopeka sensors speak only Bluetooth. Something nearby (an ESP32 running
 ESPHome, a Home Assistant bridge, another gateway) hears them and republishes
@@ -19,6 +23,11 @@ from):
 - A 30 lb bottle calibrated empty at 38 mm and full at 381 mm reads 395-400 mm
   when full, so the level is SATURATED at 100% and the first few percent of
   consumption are invisible. Burn-rate maths must allow for a flat top.
+- ESPHome turns the echo time into a distance with propane's speed of sound,
+  whatever the tank holds. A water sensor reads badly wrong (about 1.7x short
+  at 10 C) unless its gateway rescales depth and level with water's figures.
+- An emptied holding tank gives no echo: quality drops to 0 and the gateway
+  publishes no level at all, rather than 0%.
 """
 
 from __future__ import annotations
@@ -33,17 +42,8 @@ STORAGE_INTERVAL_SECONDS = 300
 #: In the order a sensor's readings are shown. Keywords are lowercase
 #: substrings that identify a reading's topic segment in any layout.
 READINGS: tuple[PresetReading, ...] = (
-    PresetReading(
-        "LEVEL_PCT",
-        "level",
-        "%",
-        "propane",
-        "level_percent",
-        ("level",),
-        True,
-        low=25.0,
-        critical=10.0,
-    ),
+    # Its alert lines come from what the tank holds (`contents.reading_lines`).
+    PresetReading("LEVEL_PCT", "level", "%", "propane", "level_percent", ("level",), True),
     PresetReading("TEMP_C", "temperature", "C", "temperature", "temperature_c", ("temp",)),
     PresetReading(
         "SENSOR_BATT_PCT", "battery", "%", "battery", "battery_percent", ("batt",), low=20.0

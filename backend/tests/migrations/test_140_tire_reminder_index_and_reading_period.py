@@ -6,14 +6,12 @@ index. The parity test only compares an index's columns and uniqueness, so the
 WHERE is checked here by what each one refuses and lets through (F2-5).
 """
 
-import importlib
-import importlib.util
 import logging
 from datetime import date
 from pathlib import Path
 
 import pytest
-from sqlalchemy import Engine, MetaData, inspect, select, text
+from sqlalchemy import Engine, inspect, select, text
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
@@ -25,7 +23,7 @@ from app.models.tire import Tire, TireMountPeriod, TireReading
 from app.models.vehicle import Vehicle
 from tests._engines import SyncEngine
 from tests._logged import CaplogOnly, problems
-from tests.migrations._loader import load_migration
+from tests.migrations._loader import load_migration, metadata
 
 pytestmark = pytest.mark.migrations
 
@@ -39,21 +37,9 @@ def _load(name: str = _NAME):
     return load_migration(name)
 
 
-def _metadata() -> MetaData:
-    """Every model registered, so create_all builds the whole schema the FKs need."""
-    import app.models as models_pkg
-
-    for py in sorted(Path(models_pkg.__file__).parent.glob("*.py")):
-        if py.stem != "__init__":
-            importlib.import_module(f"app.models.{py.stem}")
-    from app.database import Base
-
-    return Base.metadata
-
-
 def _build(engine: Engine, kind: str) -> None:
     """The model schema, as 140 finds it ("pre"), after 140 ("migrated"), or fresh ("create_all")."""
-    _metadata().create_all(engine)
+    metadata().create_all(engine)
     if kind == "create_all":
         return
     with engine.begin() as conn:

@@ -137,9 +137,11 @@ class TelemetryAlertsMixin(TelemetryBase):
 
         # Held from here, as a send nothing took would be: the frames that land
         # while this one is out wait like the rest. A delivered send clears it
-        # and stamps the cooldown instead (`deliver_threshold_alert`).
+        # and stamps the cooldown instead, but only while the row still holds
+        # this very hold (`deliver_threshold_alert`).
         cooldown_minutes = await livelink.get_alert_cooldown_minutes()
-        param.alert_retry_at = now + timedelta(minutes=cooldown_minutes)
+        hold = now + timedelta(minutes=cooldown_minutes)
+        param.alert_retry_at = hold
         await self._send_alert(
             ThresholdAlert(
                 param_id=param.id,
@@ -147,6 +149,7 @@ class TelemetryAlertsMixin(TelemetryBase):
                 band=band,
                 once=once,
                 at=now,
+                hold=hold,
                 vehicle_name=vehicle_name,
                 parameter_name=param.display_name or param_key,
                 value=value,

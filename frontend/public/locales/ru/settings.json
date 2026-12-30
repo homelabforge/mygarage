@@ -477,6 +477,15 @@
     "otherReadingsHint": "Предложены по тому, что брокер публикует возле уровня. Оставьте поле пустым, чтобы пропустить показание",
     "listeningForReadings": "Ожидание других показаний этого датчика...",
     "readingTopicsRepeat": "Каждому показанию нужен свой топик.",
+    "tankContents": "Содержимое",
+    "tankContentsFor": "Содержимое бака {{name}}",
+    "tankContentsHint": "При переключении между расходным и накопительным баком его оповещения об уровне сбрасываются.",
+    "tankContentsNames": {
+      "propane": "Пропан",
+      "fresh_water": "Чистая вода",
+      "grey_water": "Серая вода",
+      "black_water": "Чёрная вода"
+    },
     "noSensors": "Датчиков пока нет.",
     "renameSensor": "Переименовать {{name}}",
     "deleteSensor": "Удалить {{name}}",
@@ -485,13 +494,15 @@
     "lastReading": "Последнее показание {{age}}",
     "readingOld": "(устарело)",
     "alertsHeading": "Оповещения",
-    "alertsHint": "Уведомление каждый раз, когда показание опускается ниже порога. Оставьте порог пустым, чтобы отключить",
+    "alertsHintCross": "Уведомление каждый раз, когда показание пересекает порог. Оставьте порог пустым, чтобы отключить его.",
     "alertLow": "Низкий",
+    "alertHigh": "Высокий",
     "alertCritical": "Критический",
     "alertOff": "Выкл.",
     "alertField": "{{reading}}: {{line}}",
     "alertRange": "Введите от 0 до 100 или оставьте пустым.",
     "alertCriticalBelowLow": "Критический порог должен быть ниже низкого.",
+    "alertCriticalAboveHigh": "Критический порог должен быть выше высокого.",
     "saveAlerts": "Сохранить оповещения",
     "alertsSaved": "Оповещения сохранены",
     "saveAlertsAction": "сохранить оповещения",
@@ -505,7 +516,7 @@
     },
     "presets": {
       "mopeka": {
-        "description": "Датчики газовых баллонов Mopeka Pro Check",
+        "descriptionTanks": "Датчики баков Mopeka Pro Check: пропан, чистая, серая или чёрная вода.",
         "readings": {
           "LEVEL_PCT": "Уровень",
           "TEMP_C": "Температура",

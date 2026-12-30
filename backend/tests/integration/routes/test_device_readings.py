@@ -402,7 +402,8 @@ async def test_each_reading_says_which_alert_lines_it_offers(
     client, auth_headers, db_session, test_vehicle
 ):
     """The tank settings edit a sensor's lines where they list its readings: a
-    level offers low and critical, a battery low, anything else none."""
+    level offers low and critical, a battery low, anything else none. This
+    sensor predates contents (NULL), so it's propane."""
     from app.models.livelink_parameter import LiveLinkParameter
 
     n = 7900 + next(_SEQ)
@@ -421,11 +422,62 @@ async def test_each_reading_says_which_alert_lines_it_offers(
     body = (await client.get(_url(device.device_id), headers=auth_headers)).json()
 
     lines = {
-        r["param_key"]: (r["alert_lines"], r["warning_min"], r["critical_min"])
+        r["param_key"]: (
+            r["alert_lines"],
+            r["warning_min"],
+            r["critical_min"],
+            r["warning_max"],
+            r["critical_max"],
+        )
         for r in body["readings"]
     }
     assert lines == {
-        level: (["low", "critical"], 30.0, 12.0),
-        battery: (["low"], None, None),
-        temp: ([], None, None),
+        level: (["low", "critical"], 30.0, 12.0, None, None),
+        battery: (["low"], None, None, None, None),
+        temp: ([], None, None, None, None),
     }
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("contents", "offered"),
+    [
+        pytest.param("grey_water", ["high", "critical_high"], id="grey"),
+        pytest.param("black_water", ["high", "critical_high"], id="black"),
+        pytest.param("fresh_water", ["low", "critical"], id="fresh"),
+        # Downgraded, or edited by hand: read as the default, not a 500.
+        pytest.param("diesel", ["low", "critical"], id="unknown"),
+    ],
+)
+async def test_the_level_offers_the_lines_its_contents_take(
+    client, auth_headers, db_session, test_vehicle, contents, offered
+):
+    """A holding tank's level offers its high pair, with the values that pair
+    holds; the battery keeps its low line whatever the tank holds."""
+    from app.models.livelink_parameter import LiveLinkParameter
+
+    n = 7900 + next(_SEQ)
+    device = await _device(
+        db_session,
+        vin=test_vehicle["vin"],
+        device_id=f"mopeka-t{n}",
+        preset_key="mopeka",
+        tank_contents=contents,
+    )
+    level, battery = (f"PROPANE_T{n}_{s}" for s in ("LEVEL_PCT", "SENSOR_BATT_PCT"))
+    for key in (level, battery):
+        await _map(db_session, device.device_id, key)
+    db_session.add(
+        LiveLinkParameter(param_key=level, unit="%", warning_max=70.0, critical_max=85.0)
+    )
+    db_session.add(LiveLinkParameter(param_key=battery, unit="%", warning_min=20.0))
+    await db_session.commit()
+
+    resp = await client.get(_url(device.device_id), headers=auth_headers)
+
+    assert resp.status_code == 200, resp.text
+    by_key = {r["param_key"]: r for r in resp.json()["readings"]}
+    assert by_key[level]["alert_lines"] == offered
+    assert (by_key[level]["warning_max"], by_key[level]["critical_max"]) == (70.0, 85.0)
+    assert by_key[battery]["alert_lines"] == ["low"]

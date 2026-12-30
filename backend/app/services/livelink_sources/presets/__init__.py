@@ -23,12 +23,19 @@ PRESETS: dict[str, Preset] = {
         title="Mopeka",
         # No bottle size and no gateway: calibration is the gateway's setting,
         # and where it publishes is its owner's choice.
-        description="Mopeka Pro Check propane tank sensors.",
+        description="Mopeka Pro Check tank sensors: propane, fresh, grey or black water.",
         kind="generic_mqtt",
+        # PROPANE keys and mopeka-t ids stay for water tanks too: prod's
+        # history is filed under them. So does the level's "propane" class,
+        # which keeps its lines on the 0-100 bound list.
         key_prefix="PROPANE",
         device_prefix="mopeka-t",
         readings=mopeka.READINGS,
         storage_interval_seconds=mopeka.STORAGE_INTERVAL_SECONDS,
         fill_suffix="LEVEL_PCT",
+        # Propane first: it's the default, what a sensor from before
+        # contents existed holds.
+        contents=("propane", "fresh_water", "grey_water", "black_water"),
+        stale_suffix="REJECTED",
     )
 }

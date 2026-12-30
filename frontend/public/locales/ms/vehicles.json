@@ -868,9 +868,11 @@
     "tankLevelLow": "Paras {{level}}%, rendah",
     "tankLevelCritical": "Paras {{level}}%, kritikal",
     "tankLevelHigh": "Paras {{level}}%, tinggi",
+    "tankLevelOld": "Paras {{level}}%, kali terakhir diukur {{age}}",
     "tankLow": "Rendah",
     "tankCritical": "Kritikal",
     "tankHigh": "Tinggi",
+    "tankOld": "Bacaan lama",
     "lastReading": "Bacaan terakhir {{age}}"
   },
   "noteList": {

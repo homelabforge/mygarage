@@ -103,6 +103,31 @@ def test_a_second_read_of_the_same_bad_value_logs_nothing_new(
     assert "Zeppelin" in messages[1]
 
 
+def test_logged_as_shares_the_line_another_reader_of_the_column_logs(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A column read outside pydantic too (`effective_contents`) logs under
+    the stored model's name, and so does its response field, so one bad value
+    is one line whichever reads it first."""
+
+    class Hull(BaseModel):
+        craft: Annotated[
+            _Craft | None,
+            BeforeValidator(lenient_reader(_Craft, logged_as="Vessel")),
+            LenientVocab(None),
+        ] = None
+
+    with caplog.at_level(logging.WARNING, logger=_LOGGER):
+        lenient_vocab.warn_once("Vessel", "craft", "Hovercraft", "Car", lambda: "id=1")
+        assert Hull.model_validate({"craft": "Hovercraft"}).craft is None
+        assert Hull.model_validate({"craft": "Zeppelin"}).craft is None
+    messages = [record.getMessage() for record in caplog.records]
+    assert messages == [
+        "Out-of-vocabulary Vessel.craft 'Hovercraft' read as Car (id=1)",
+        "Out-of-vocabulary Vessel.craft 'Zeppelin' read as None (row not known yet)",
+    ]
+
+
 def test_a_long_bad_value_is_remembered_by_what_the_log_shows(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
