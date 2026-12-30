@@ -888,7 +888,7 @@
   "filesTab": {
     "aboutWindowStickersBody": "Les fiches constructeur (étiquettes Monroney) sont des étiquettes imposées par la loi fédérale sur les véhicules neufs, indiquant le prix de vente conseillé (MSRP), la consommation, l’équipement de série et les options. Téléversez la fiche constructeur de votre véhicule pour remplir automatiquement les données de prix et de spécifications.",
     "supportedFormatsLabel": "Formats pris en charge :",
-    "supportedFormatsValue": "PDF, JPG, PNG (jusqu’à 10 Mo)",
+    "supportedFormatsValue": "PDF, JPG, JPEG, PNG (jusqu’à {{size}} Mo)",
     "noteLabel": "Remarque :",
     "windowStickerVehicleNote": "Les fiches constructeur sont disponibles uniquement pour les voitures particulières et les camions, pas pour les camping-cars, remorques ou caravanes à sellette."
   },

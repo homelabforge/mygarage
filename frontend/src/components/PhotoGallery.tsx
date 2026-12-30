@@ -36,6 +36,13 @@ interface PhotoCache {
 // Filed by account, so one account's photos never show offline for another (#332).
 const photoCacheKey = (owner: string, vin: string): string => `photos-cache-${owner}-${vin}`
 
+// Shown without a hover there's no dark scrim behind the buttons, so on touch or
+// keyboard focus each gets its own backing. Otherwise delete vanishes on a red photo.
+const BARE_PHOTO_BUTTON = [
+  'touchscreen:bg-surface touchscreen:border touchscreen:border-border touchscreen:shadow-md',
+  'group-focus-within/actions:bg-surface group-focus-within/actions:border group-focus-within/actions:border-border group-focus-within/actions:shadow-md',
+].join(' ')
+
 /** The owner's offline copy of the gallery, or null when there's none or it won't read. */
 function readCachedPhotos(owner: AnalyticsCacheOwner, vin: string): Photo[] | null {
   if (owner === null) return null
@@ -259,20 +266,24 @@ function PhotoGallery({ vin, onAddClick }: PhotoGalleryProps) {
                     }}
                   />
 
-                  <div className="absolute inset-0 bg-black/0 group-hover:bg-black/50 transition-all flex items-center justify-center gap-2 opacity-0 group-hover:opacity-100">
+                  {/* A touch screen can't hover, so there the buttons always show, along the bottom. */}
+                  <div className="group/actions absolute inset-0 bg-black/0 group-hover:bg-black/50 transition-all flex items-center justify-center gap-2 opacity-0 group-hover:opacity-100 focus-within:opacity-100 touchscreen:items-end touchscreen:justify-start touchscreen:p-2 touchscreen:opacity-100">
                     {!photo.is_main && (
                       <IconButton
                         icon={Star}
                         label={t('photoGallery.setAsMain')}
                         variant="surface"
+                        className={BARE_PHOTO_BUTTON}
                         onClick={() => handleSetMain(photo)}
                         disabled={!isOnline}
                       />
                     )}
+                    {/* Kept to the far corner on touch, away from set-as-main. */}
                     <IconButton
                       icon={Trash2}
                       label={t('photoGallery.deletePhoto')}
                       variant="danger"
+                      className={`${BARE_PHOTO_BUTTON} touchscreen:ml-auto`}
                       onClick={() => void handleDelete(photo)}
                       disabled={deletingId === (photo.id ?? photo.filename) || !isOnline}
                     />

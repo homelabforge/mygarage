@@ -886,7 +886,7 @@
   "filesTab": {
     "aboutWindowStickersBody": "Window Sticker (Monroney-Label) sind in den USA gesetzlich vorgeschriebene Aufkleber auf Neuwagen, die den Listenpreis (MSRP), den Kraftstoffverbrauch, die Standardausstattung und optionale Extras ausweisen. Lade den Window Sticker deines Fahrzeugs hoch, um Preis- und Spezifikationsdaten automatisch auszufüllen.",
     "supportedFormatsLabel": "Unterstützte Formate:",
-    "supportedFormatsValue": "PDF, JPG, PNG (bis zu 10 MB)",
+    "supportedFormatsValue": "PDF, JPG, JPEG, PNG (bis zu {{size}} MB)",
     "noteLabel": "Hinweis:",
     "windowStickerVehicleNote": "Window Sticker sind nur für Pkw und Lkw verfügbar, nicht für Wohnmobile, Anhänger oder Fifth-Wheel-Wohnwagen."
   },

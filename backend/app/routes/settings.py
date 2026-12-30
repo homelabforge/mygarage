@@ -161,6 +161,9 @@ def _after_write(keys: Container[str]) -> None:
 #: DEFAULT_SETTINGS, so no write route accepts it.
 DOCUMENT_MAX_BYTES_KEY = "document_upload_max_bytes"
 
+#: The same for photos and attachments (`MYGARAGE_MAX_UPLOAD_SIZE_MB`).
+UPLOAD_MAX_BYTES_KEY = "upload_max_bytes"
+
 
 def _reject_reserved_key(key: str) -> None:
     """`effective_timezone` is computed and served, never stored (plan 4.4)."""
@@ -291,9 +294,10 @@ async def get_public_settings(db: AsyncSession = Depends(get_db)) -> SettingsLis
     there's a user, and non-admins read it after, since `GET /settings` is
     admin-only. So it answers only the allowlisted rows that exist (auth_mode,
     app_name, theme, the feature switches, the unit and country defaults),
-    never a secret, plus two read-only computed entries:
-    `effective_timezone`, the household zone in effect, and
-    `document_upload_max_bytes`, the document upload cap.
+    never a secret, plus three read-only computed entries:
+    `effective_timezone`, the household zone in effect,
+    `document_upload_max_bytes`, the document upload cap, and
+    `upload_max_bytes`, the photo and attachment upload cap.
     """
     # Whitelist of public settings safe for unauthenticated access
     public_keys = {
@@ -355,6 +359,17 @@ async def get_public_settings(db: AsyncSession = Depends(get_db)) -> SettingsLis
             value=str(app_settings.max_document_size_bytes),
             category="files",
             description="The document and window sticker upload cap in bytes. Read-only.",
+            encrypted=False,
+            created_at=now,
+            updated_at=now,
+        )
+    )
+    entries.append(
+        SettingResponse(
+            key=UPLOAD_MAX_BYTES_KEY,
+            value=str(app_settings.max_upload_size_bytes),
+            category="files",
+            description="The photo and attachment upload cap in bytes. Read-only.",
             encrypted=False,
             created_at=now,
             updated_at=now,

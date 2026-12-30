@@ -40,6 +40,9 @@ import type { components } from '@/types/api.generated'
 import { getActiveLocale } from '@/constants/i18n'
 import { applyServerErrors, type FieldUnits } from '@/utils/apiFormErrors'
 import { getActionErrorMessage, actionErrorMessage } from '@/utils/httpErrorHandler'
+import { ATTACHMENT_ACCEPT, attachmentProblem, normalizedAttachment } from '@/utils/attachmentFile'
+import { uploadMaxBytes, uploadMaxMb } from '@/utils/uploadLimits'
+import { usePublicSettings } from '@/hooks/queries/usePublicSettings'
 import { moneyError } from '@/schemas/shared'
 import { withUnitSession } from '@/contexts/UnitSession'
 
@@ -52,8 +55,13 @@ interface SupplyHistoryModalProps {
   initialForm?: 'purchase' | 'adjustment'
 }
 
-const RECEIPT_ACCEPT = '.jpg,.jpeg,.png,.gif,.pdf'
 
+/** The receipt hint: the types, and the size once the server's cap is known. */
+function receiptFormats(t: TFunction, maxMb: number | null): string {
+  return maxMb === null
+    ? t('vehicles:serviceVisitAttachmentUpload.supportedFormatsNoSize')
+    : t('vehicles:serviceVisitAttachmentUpload.supportedFormats', { size: maxMb })
+}
 
 function formatQuantity(raw: string, unit: SupplyUnit): string {
   return formatSupplyQuantity(Number(raw), unit, getActiveLocale())
@@ -188,6 +196,9 @@ function PurchaseRow({ entry, supply, unit }: LedgerRowProps) {
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const inputId = `receipt-upload-${entry.id}`
+  const hintId = `receipt-upload-hint-${entry.id}`
+  const publicSettings = usePublicSettings()
+  const formats = receiptFormats(t, uploadMaxMb(publicSettings))
 
   // The receipt's name comes from its purchase, never from the server.
   const ext = entry.receipt?.file_type?.split('/')[1] ?? 'bin'
@@ -212,6 +223,14 @@ function PurchaseRow({ entry, supply, unit }: LedgerRowProps) {
       onSuccess: () => toast.success(t('supplies.history.receiptDeleted')),
       onError: (err) => toast.error(getActionErrorMessage(err, t('supplies.history.receiptDeleteAction'))),
     })
+  }
+
+  const handleReceiptPick = (picked: File | undefined): void => {
+    const problem = picked ? attachmentProblem(picked, t, uploadMaxBytes(publicSettings)) : null
+    if (picked && problem) toast.error(problem, { description: picked.name })
+    setSelectedFile(picked && !problem ? normalizedAttachment(picked) : null)
+    // Cleared so the same file can be picked again after a refusal.
+    if (problem && fileInputRef.current) fileInputRef.current.value = ''
   }
 
   const handleUploadClick = () => {
@@ -277,18 +296,24 @@ function PurchaseRow({ entry, supply, unit }: LedgerRowProps) {
               ref={fileInputRef}
               type="file"
               id={inputId}
-              accept={RECEIPT_ACCEPT}
+              accept={ATTACHMENT_ACCEPT}
               className="hidden"
-              onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
+              onChange={(e) => handleReceiptPick(e.target.files?.[0])}
             />
-            <label
-              htmlFor={inputId}
+            {/* A real button, so a keyboard reaches it, and the types are its description, not just a tooltip. */}
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
               className="p-1.5 text-garage-text-muted hover:text-(--accent-fg) rounded transition-colors cursor-pointer"
               aria-label={t('supplies.history.chooseReceipt')}
-              title={t('supplies.history.chooseReceipt')}
+              aria-describedby={hintId}
+              title={t('supplies.history.chooseReceiptTitle', { label: t('supplies.history.chooseReceipt'), formats })}
             >
               <Upload className="w-4 h-4" />
-            </label>
+            </button>
+            <span id={hintId} className="sr-only">
+              {formats}
+            </span>
             {selectedFile && (
               <button
                 type="button"
@@ -447,6 +472,8 @@ function PurchaseForm({
   const { t } = useTranslation('common')
   const [error, setError] = useState<string | null>(null)
   const [file, setFile] = useState<File | null>(null)
+  const [fileProblem, setFileProblem] = useState<string | null>(null)
+  const publicSettings = usePublicSettings()
   const fileInputRef = useRef<HTMLInputElement>(null)
   const addPurchase = useAddPurchase(supply.id)
   const uploadReceipt = useUploadReceipt(supply.id)
@@ -472,6 +499,14 @@ function PurchaseForm({
   const supplierLabel = (entry: AddressBookEntry): string =>
     entry.business_name || entry.name || `#${entry.id}`
 
+  const handleReceiptPick = (picked: File | undefined): void => {
+    const problem = picked ? attachmentProblem(picked, t, uploadMaxBytes(publicSettings)) : null
+    setFileProblem(problem)
+    setFile(picked && !problem ? normalizedAttachment(picked) : null)
+    // Emptied, so the box doesn't name a file that won't go up.
+    if (problem && fileInputRef.current) fileInputRef.current.value = ''
+  }
+
   const onSubmit = async (values: PurchaseFormValues) => {
     setError(null)
     try {
@@ -486,13 +521,27 @@ function PurchaseForm({
         part_number: values.part_number?.trim() || undefined,
       })
 
+      let receiptFailure: string | null = null
       if (file) {
         const formData = new FormData()
         formData.append('file', file)
-        await uploadReceipt.mutateAsync({ purchaseId: purchase.id, formData })
+        // The purchase is logged by now, so a receipt that fails is a toast.
+        // Failing the form instead would have the next try log it twice.
+        try {
+          await uploadReceipt.mutateAsync({ purchaseId: purchase.id, formData })
+        } catch (receiptError: unknown) {
+          receiptFailure = getActionErrorMessage(receiptError, t('supplies.history.receiptUploadAction'))
+        }
       }
 
-      toast.success(t('supplies.history.purchaseLogged'))
+      // One toast either way. A success toast after the error one covered it up.
+      if (file && receiptFailure !== null) {
+        toast.warning(t('supplies.history.receiptNotUploaded'), {
+          description: t('supplies.history.receiptNotUploadedDetail', { name: file.name, reason: receiptFailure }),
+        })
+      } else {
+        toast.success(t('supplies.history.purchaseLogged'))
+      }
       reset({
         date: formatDateForInput(),
         quantity: undefined,
@@ -619,11 +668,17 @@ function PurchaseForm({
           ref={fileInputRef}
           type="file"
           id="purchase-receipt"
-          accept={RECEIPT_ACCEPT}
-          onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+          accept={ATTACHMENT_ACCEPT}
+          onChange={(e) => handleReceiptPick(e.target.files?.[0])}
           className="w-full text-sm text-garage-text"
           disabled={isSubmitting}
         />
+        <p className="mt-1 text-xs text-garage-text-muted">{receiptFormats(t, uploadMaxMb(publicSettings))}</p>
+        {fileProblem && (
+          <p role="alert" className="mt-1 text-sm text-danger">
+            {fileProblem}
+          </p>
+        )}
       </div>
 
       <div className="flex gap-2">

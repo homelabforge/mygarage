@@ -884,7 +884,7 @@
   "filesTab": {
     "aboutWindowStickersBody": "Pelekat tingkap (label Monroney) ialah label yang diwajibkan pada kenderaan baharu di AS dan memaparkan MSRP, kecekapan bahan api, kelengkapan standard serta ciri pilihan. Muat naik pelekat tingkap kenderaan anda untuk mengisi data harga dan spesifikasi secara automatik.",
     "supportedFormatsLabel": "Format disokong:",
-    "supportedFormatsValue": "PDF, JPG, PNG (sehingga 10MB)",
+    "supportedFormatsValue": "PDF, JPG, JPEG, PNG (sehingga {{size}}MB)",
     "noteLabel": "Nota:",
     "windowStickerVehicleNote": "Pelekat tingkap hanya tersedia untuk kereta penumpang dan trak, bukan RV, treler atau fifth wheel."
   },

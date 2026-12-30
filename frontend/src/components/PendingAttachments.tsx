@@ -13,6 +13,8 @@ import {
   normalizedAttachment,
   type PendingFile,
 } from '../utils/attachmentFile'
+import { uploadMaxBytes, uploadMaxMb } from '../utils/uploadLimits'
+import { usePublicSettings } from '@/hooks/queries/usePublicSettings'
 
 export type { PendingFile } from '../utils/attachmentFile'
 
@@ -43,6 +45,8 @@ export default function PendingAttachments({
   notAttachableLabel,
 }: PendingAttachmentsProps): React.JSX.Element | null {
   const { t } = useTranslation('forms')
+  const publicSettings = usePublicSettings()
+  const maxMb = uploadMaxMb(publicSettings)
   const inputRef = useRef<HTMLInputElement>(null)
   const [refusals, setRefusals] = useState<Refusal[]>([])
 
@@ -50,7 +54,7 @@ export default function PendingAttachments({
     const added: PendingFile[] = []
     const refused: Refusal[] = []
     for (const file of Array.from(picked ?? [])) {
-      const reason = attachmentProblem(file, t)
+      const reason = attachmentProblem(file, t, uploadMaxBytes(publicSettings))
       if (reason) refused.push({ name: file.name, reason })
       else added.push({ file: normalizedAttachment(file), attachable: true, attach: true })
     }
@@ -123,6 +127,11 @@ export default function PendingAttachments({
           >
             {t('pendingAttachments.add')}
           </Button>
+          <p className="text-xs text-text-mute">
+            {maxMb === null
+              ? t('vehicles:serviceVisitAttachmentUpload.supportedFormatsNoSize')
+              : t('vehicles:serviceVisitAttachmentUpload.supportedFormats', { size: maxMb })}
+          </p>
           {refusals.length > 0 && (
             <ul role="alert" className="space-y-1 text-sm text-danger">
               {refusals.map((refusal, index) => (

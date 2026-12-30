@@ -888,7 +888,7 @@
   "filesTab": {
     "aboutWindowStickersBody": "La scheda tecnica (Monroney label) è l'etichetta che la legge federale degli Stati Uniti impone sui veicoli nuovi, con prezzo di listino (MSRP), consumi dichiarati, equipaggiamento di serie e optional. Carica la scheda tecnica del tuo veicolo per popolare automaticamente i dati tecnici ed economici.",
     "supportedFormatsLabel": "Formati supportati:",
-    "supportedFormatsValue": "PDF, JPG, PNG (fino a 10MB)",
+    "supportedFormatsValue": "PDF, JPG, JPEG, PNG (fino a {{size}}MB)",
     "noteLabel": "Nota:",
     "windowStickerVehicleNote": "Le schede tecniche sono disponibili solo per autovetture e furgoni, non per camper, rimorchi o ralle (fifth wheel)."
   },

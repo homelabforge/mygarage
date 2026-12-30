@@ -16,6 +16,7 @@ import type {
   VehicleDetailStats,
 } from '../types/vehicle'
 import type { PhotoUpdate } from '../types/photo'
+import { normalizedPhoto } from '../utils/photoFile'
 
 /**
  * Vehicle CRUD operations
@@ -80,7 +81,8 @@ export const vehicleService = {
    */
   async uploadPhoto(vin: string, file: File): Promise<VehiclePhotoUploadResponse> {
     const formData = new FormData()
-    formData.append('file', file)
+    // Typed from its name if the browser left it blank, or it goes as octet-stream and gets refused.
+    formData.append('file', normalizedPhoto(file))
 
     const response = await api.post<VehiclePhotoUploadResponse>(
       `/vehicles/${vin}/photos`,

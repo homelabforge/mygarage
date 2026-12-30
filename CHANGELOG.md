@@ -45,6 +45,11 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - Topic discovery answers 503, not 409, when MQTT isn't set up.
 
 ### Fixed
+- A photo over the size limit is refused by name when it's picked in the Add Vehicle wizard, a photo the server refuses shows the reason, and a failed photo no longer reads as a failed vehicle.
+- The photo gallery's set-as-main and delete buttons show on touch screens, which can't hover to reveal them.
+- The upload forms name every type the server takes, and the size limits they show and check for photos, attachments, documents and window stickers are the server's own (`MYGARAGE_MAX_UPLOAD_SIZE_MB`, `MYGARAGE_MAX_DOCUMENT_SIZE_MB`) instead of a fixed 10MB or 25MB.
+- The document form no longer offers WEBP, which the server refuses.
+- A supply receipt of the wrong type or over the limit is refused when it's picked, and a receipt that fails to upload no longer reads as a failed purchase, so trying again can't log it twice.
 - A document read by a vision model on your network only goes to an address checked as local when it's sent, and names like `ollama` or `nas.local` are looked up instead of trusted.
 - A wrong authentication code on a signed-in account-security action returns 400 instead of 401, so it no longer signs the browser out.
 - A non-ASCII six-digit code is refused as an invalid code instead of producing a server error.

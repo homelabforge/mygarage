@@ -20,7 +20,7 @@ import { formatStickerValue } from '../utils/formatUtils'
 import { useUnitFormat } from '../hooks/useUnitFormat'
 import { usePublicSettings } from '../hooks/queries/usePublicSettings'
 import { isSettingOn } from '../utils/settingSwitch'
-import { documentMaxBytes, megabytes } from '../utils/uploadLimits'
+import { documentMaxBytes, documentMaxMb, megabytes } from '../utils/uploadLimits'
 import { formatAtPrecision, seedUnitField, unitFieldUnchanged, type UnitFieldOrigin } from '../utils/unitFormat'
 import { num } from '../utils/wireNumber'
 import type { components } from '../types/api.generated'
@@ -110,6 +110,7 @@ function WindowStickerUpload({
   // Both read as on until /settings/public says otherwise (the backend's
   // default); a failed read hides nothing, and the upload's 409 still stops it.
   const publicSettings = usePublicSettings()
+  const stickerMaxMb = documentMaxMb(publicSettings)
   const stickersOn = isSettingOn(publicSettings.window_sticker_enabled, true)
   const ocrOn = isSettingOn(publicSettings.window_sticker_ocr_enabled, true)
   const [uploading, setUploading] = useState(false)
@@ -522,7 +523,9 @@ function WindowStickerUpload({
                 {t('windowSticker.misc.dragDropPrompt')}
               </p>
               <p className="text-sm text-garage-text-muted mb-4">
-                {t('windowSticker.fileTypes')}
+                {stickerMaxMb === null
+                  ? t('windowSticker.fileTypesNoSize')
+                  : t('windowSticker.fileTypes', { size: stickerMaxMb })}
               </p>
               <input
                 ref={fileInputRef}

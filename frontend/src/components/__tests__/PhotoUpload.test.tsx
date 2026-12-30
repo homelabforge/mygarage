@@ -5,10 +5,15 @@ import api from '../../services/api'
 
 vi.mock('../../services/api', () => ({ default: { post: vi.fn() } }))
 const postMock = api.post as unknown as ReturnType<typeof vi.fn>
+const publicSettings = vi.hoisted(() => ({ values: {} as Record<string, string> }))
+vi.mock('../../hooks/queries/usePublicSettings', () => ({ usePublicSettings: () => publicSettings.values }))
 
 import PhotoUpload from '../PhotoUpload'
 
-beforeEach(() => vi.clearAllMocks())
+beforeEach(() => {
+  vi.clearAllMocks()
+  publicSettings.values = {}
+})
 
 // B3/M6: the hidden <input type=file> is reachable THROUGH the sr-only <label htmlFor> the
 // restyle adds; getByLabelText resolves the input via that label, so a dropped/unassociated
@@ -125,6 +130,73 @@ describe('PhotoUpload — centered upload modal: guard + upload', () => {
     expect(
       await screen.findByText('Failed to photoUpload.uploadAction. Please check your input.')
     ).toBeInTheDocument()
+  })
+})
+
+// Windows without the HEIF codec hands a .heic over with no type, and FormData
+// then sends it as octet-stream, which the server refuses.
+describe('PhotoUpload: a HEIC the browser left untyped', () => {
+  it('takes it and posts it as image/heic', async () => {
+    const user = userEvent.setup({ applyAccept: false })
+    postMock.mockResolvedValue({ data: {} })
+    render(<PhotoUpload vin="V1" onSuccess={vi.fn()} onClose={vi.fn()} />)
+    expect(fileInput().accept).toContain('.heic')
+    await user.upload(fileInput(), new File(['heic'], 'IMG_0412.HEIC', { type: '' }))
+    expect(screen.queryByText('photoUpload.errorInvalidType')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'photoUpload.uploadBtn' }))
+    await vi.waitFor(() => expect(postMock).toHaveBeenCalledTimes(1))
+    const sent = (postMock.mock.calls[0][1] as FormData).get('file') as File
+    expect(sent.type).toBe('image/heic')
+    expect(sent.name).toBe('IMG_0412.HEIC')
+  })
+
+  it('still refuses an untyped file whose name is not a photo', async () => {
+    const user = userEvent.setup({ applyAccept: false })
+    render(<PhotoUpload vin="V1" onSuccess={vi.fn()} onClose={vi.fn()} />)
+    await user.upload(fileInput(), new File(['x'], 'notes.txt', { type: '' }))
+    expect(screen.getByText('photoUpload.errorInvalidType')).toBeInTheDocument()
+  })
+})
+
+describe('PhotoUpload: the size cap', () => {
+  const sized = (bytes: number): File => {
+    const file = new File(['x'], 'big.jpg', { type: 'image/jpeg' })
+    Object.defineProperty(file, 'size', { value: bytes })
+    return file
+  }
+
+  it('refuses a photo over the served limit and takes one under it', async () => {
+    publicSettings.values = { upload_max_bytes: String(20 * 1024 * 1024) }
+    const user = userEvent.setup()
+    render(<PhotoUpload vin="V1" onSuccess={vi.fn()} onClose={vi.fn()} />)
+
+    await user.upload(fileInput(), sized(20 * 1024 * 1024 + 1))
+    expect(screen.getByText('photoUpload.errorTooLarge')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'photoUpload.uploadBtn' })).toBeDisabled()
+
+    await user.upload(fileInput(), sized(15 * 1024 * 1024))
+    expect(screen.queryByText('photoUpload.errorTooLarge')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'photoUpload.uploadBtn' })).toBeEnabled()
+  })
+
+  it('leaves the check to the server when the limit is unknown, and names no size', async () => {
+    const user = userEvent.setup()
+    render(<PhotoUpload vin="V1" onSuccess={vi.fn()} onClose={vi.fn()} />)
+    expect(screen.getByText('photoUpload.fileTypesHintNoSize')).toBeInTheDocument()
+    expect(screen.queryByText('photoUpload.fileTypesHint')).not.toBeInTheDocument()
+    await user.upload(fileInput(), sized(50 * 1024 * 1024))
+    expect(screen.queryByText('photoUpload.errorTooLarge')).not.toBeInTheDocument()
+  })
+
+  it('takes a served 0 as the limit, as the server does', async () => {
+    publicSettings.values = { upload_max_bytes: '0' }
+    const user = userEvent.setup()
+    render(<PhotoUpload vin="V1" onSuccess={vi.fn()} onClose={vi.fn()} />)
+    expect(screen.getByText('photoUpload.fileTypesHint')).toBeInTheDocument()
+    await user.upload(fileInput(), sized(1))
+    expect(screen.getByText('photoUpload.errorTooLarge')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'photoUpload.uploadBtn' })).toBeDisabled()
   })
 })
 

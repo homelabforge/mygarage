@@ -3,6 +3,8 @@ import { useTranslation } from 'react-i18next'
 import { Upload, X, AlertCircle } from 'lucide-react'
 import api from '../services/api'
 import { ATTACHMENT_ACCEPT, attachmentProblem, normalizedAttachment } from '../utils/attachmentFile'
+import { uploadMaxBytes, uploadMaxMb } from '../utils/uploadLimits'
+import { usePublicSettings } from '@/hooks/queries/usePublicSettings'
 import { getActionErrorMessage } from '../utils/httpErrorHandler'
 import { Button, IconButton } from './ui'
 
@@ -20,6 +22,8 @@ export default function RecordAttachmentUpload({
   onChanged,
 }: RecordAttachmentUploadProps) {
   const { t } = useTranslation('vehicles')
+  const publicSettings = usePublicSettings()
+  const size = uploadMaxMb(publicSettings)
   const inputId = useId()
   const [uploading, setUploading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -30,7 +34,7 @@ export default function RecordAttachmentUpload({
     const file = e.target.files?.[0]
     if (!file) return
 
-    const validationError = attachmentProblem(file, t)
+    const validationError = attachmentProblem(file, t, uploadMaxBytes(publicSettings))
     if (validationError) {
       setError(validationError)
       setSelectedFile(null)
@@ -99,7 +103,13 @@ export default function RecordAttachmentUpload({
             className="ui-motion flex flex-1 cursor-pointer items-center gap-2 rounded-control border border-border bg-surface-2 px-4 py-2 text-text hover:border-(--accent-line)"
           >
             <Upload aria-hidden="true" className="w-4 h-4" />
-            <span className="text-sm">{selectedFile ? selectedFile.name : t('serviceVisitAttachmentUpload.chooseFile')}</span>
+            <span className="text-sm">
+              {selectedFile
+                ? selectedFile.name
+                : size === null
+                  ? t('serviceVisitAttachmentUpload.chooseFileNoSize')
+                  : t('serviceVisitAttachmentUpload.chooseFile', { size })}
+            </span>
           </label>
           {selectedFile && (
             <>
@@ -116,7 +126,11 @@ export default function RecordAttachmentUpload({
             </>
           )}
         </div>
-        <p className="mt-1 text-xs text-text-mute">{t('serviceVisitAttachmentUpload.supportedFormats')}</p>
+        <p className="mt-1 text-xs text-text-mute">
+          {size === null
+            ? t('serviceVisitAttachmentUpload.supportedFormatsNoSize')
+            : t('serviceVisitAttachmentUpload.supportedFormats', { size })}
+        </p>
       </div>
 
       {error && (

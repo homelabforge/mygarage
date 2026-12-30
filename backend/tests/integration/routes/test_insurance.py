@@ -1323,6 +1323,23 @@ class TestEuropeanPolicies:
         # The relevé d'information carries the coefficient to the new insurer.
         assert switched.json()["vehicles"][0]["no_claims_class"] == "0.50"
 
+    @pytest.mark.parametrize(
+        ("filename", "got"), [("policy.docx", ".docx"), ("policy", "no extension")]
+    )
+    async def test_a_refused_file_names_every_type_it_takes(
+        self, client: AsyncClient, auth_headers, filename: str, got: str
+    ):
+        """HEIC and HEIF are taken too, and the refusal used to leave them out."""
+        response = await client.post(
+            "/api/insurance/parse-pdf",
+            files={"file": (filename, b"x", "application/octet-stream")},
+            headers=auth_headers,
+        )
+        assert response.status_code == 400, response.text
+        assert response.json()["detail"] == (
+            f"Invalid file type. Allowed: .heic, .heif, .jpeg, .jpg, .pdf, .png. Got: {got}"
+        )
+
     async def test_a_french_pdf_is_matched_by_its_plate(
         self, client: AsyncClient, auth_headers, owned_vehicle, db_session: AsyncSession
     ):

@@ -129,6 +129,18 @@ describe('DocumentUpload — centered upload modal: guard + upload', () => {
   })
 })
 
+// The server's documents list has no WEBP, so offering it only led to a refusal after the upload.
+describe('DocumentUpload: the types it takes', () => {
+  it('neither offers nor accepts WEBP', async () => {
+    const user = userEvent.setup({ applyAccept: false })
+    render(<DocumentUpload vin="V1" onSuccess={vi.fn()} onClose={vi.fn()} />)
+    expect(fileInput().accept).not.toContain('webp')
+    await user.upload(fileInput(), new File(['x'], 'scan.webp', { type: 'image/webp' }))
+    expect(screen.getByText('documentUpload.misc.invalidFileType')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'documentUpload.uploadBtn' })).toBeDisabled()
+  })
+})
+
 // B5-7: the cap is the server's documents limit, served with the public settings.
 describe('DocumentUpload: the size cap (B5-7)', () => {
   it('refuses a file over the served documents limit', async () => {
@@ -148,6 +160,18 @@ describe('DocumentUpload: the size cap (B5-7)', () => {
     await user.upload(fileInput(), new File([new Uint8Array(1024 * 1024 + 1)], 'big.pdf', { type: 'application/pdf' }))
 
     expect(screen.queryByText('documentUpload.misc.fileTooLargeLimit')).not.toBeInTheDocument()
+  })
+
+  // A default could be wrong for this server, so the hint names the size only once it's served.
+  it('names the types without a size until the limit is known', () => {
+    const { unmount } = render(<DocumentUpload vin="V1" onSuccess={vi.fn()} onClose={vi.fn()} />)
+    expect(screen.getByText('documentUpload.misc.fileTypesNoSize')).toBeInTheDocument()
+    expect(screen.queryByText('documentUpload.misc.fileTypes')).not.toBeInTheDocument()
+    unmount()
+
+    publicSettings.values = { document_upload_max_bytes: String(40 * 1024 * 1024) }
+    render(<DocumentUpload vin="V1" onSuccess={vi.fn()} onClose={vi.fn()} />)
+    expect(screen.getByText('documentUpload.misc.fileTypes')).toBeInTheDocument()
   })
 })
 

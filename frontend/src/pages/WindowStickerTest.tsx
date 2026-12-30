@@ -26,6 +26,7 @@ import { getActionErrorMessage } from '../utils/httpErrorHandler'
 import { useCurrencyPreference } from '../hooks/useCurrencyPreference'
 import { usePublicSettings } from '../hooks/queries/usePublicSettings'
 import { isSettingOn } from '../utils/settingSwitch'
+import { documentMaxMb } from '../utils/uploadLimits'
 import { formatAtPrecision } from '@/utils/unitFormat'
 
 interface ExtractedData {
@@ -87,6 +88,7 @@ export default function WindowStickerTest() {
   // A test needs both switches (the endpoint 409s otherwise). Each reads as on
   // until /settings/public says off, so a failed read still offers the form.
   const publicSettings = usePublicSettings()
+  const stickerMaxMb = documentMaxMb(publicSettings)
   const stickersOn = isSettingOn(publicSettings.window_sticker_enabled, true)
   const ocrOn = isSettingOn(publicSettings.window_sticker_ocr_enabled, true)
   const switchedOff = !stickersOn
@@ -229,7 +231,9 @@ export default function WindowStickerTest() {
                         {t('windowSticker.dropOrClick')}
                       </p>
                       <p className="text-garage-text-muted text-sm">
-                        {t('windowSticker.fileTypes')}
+                        {stickerMaxMb === null
+                          ? t('windowSticker.fileTypesNoSize')
+                          : t('windowSticker.fileTypes', { size: stickerMaxMb })}
                       </p>
                     </div>
                   )}

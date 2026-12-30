@@ -78,7 +78,7 @@
     "receiptDraftEmpty": "O rascunho não trouxe nenhum campo utilizável.",
     "receiptAttachments": "Recibo",
     "attachReceipt": "Anexar {{name}} a este abastecimento ao salvar",
-    "receiptNotAttachable": "Não é possível anexar {{name}} ao abastecimento: os anexos devem ser arquivos PDF, JPEG, PNG ou GIF.",
+    "receiptNotAttachable": "Não é possível anexar {{name}} ao abastecimento: os anexos devem ser arquivos PDF, JPG, JPEG, PNG ou GIF.",
     "receiptAttachFailed": "O abastecimento foi salvo, mas não foi possível anexar {{name}}: {{message}}",
     "fuelTypeUsed": "Combustível utilizado (deste abastecimento)",
     "fuelTypeUsedHint": "Disponível porque este veículo possui um combustível secundário.",
@@ -847,7 +847,7 @@
     "reminderIntervalRequired": "Item {{number}}: insira um intervalo para o lembrete",
     "reminderDistanceOrHours": "Item {{number}}: use um intervalo em distância ou em horas do motor, não ambos",
     "readInvoice": "Ler nota fiscal",
-    "readInvoiceHint": "Preencha esta visita com uma nota fiscal, ordem de serviço ou orçamento da oficina (PDF ou foto). Nada é salvo até você salvar a visita.",
+    "readInvoiceHint": "Preencha esta visita com uma nota fiscal, ordem de serviço ou orçamento da oficina (PDF, JPG, JPEG, PNG, WEBP, HEIC ou HEIF). Nada é salvo até você salvar a visita.",
     "readingInvoice": "Lendo a nota fiscal… uma nota longa pode levar mais de um minuto.",
     "invoiceRead": "{{count}} itens lidos {{source}}. Confira-os antes de salvar.",
     "invoiceRead_one": "{{count}} item lido {{source}}. Confira-o antes de salvar.",
@@ -872,7 +872,7 @@
     "invoiceReplace": "Substituir",
     "invoiceConsentBody": "Ler uma nota fiscal significa enviá-la, ou o texto lido dela, ao serviço de IA abaixo, que fica fora da sua rede.",
     "invoiceAdd": "Adicionar",
-    "invoiceNotAttachable": "Não é possível anexar {{name}} à visita: os anexos aceitam arquivos PDF, JPEG, PNG ou GIF."
+    "invoiceNotAttachable": "Não é possível anexar {{name}} à visita: os anexos aceitam arquivos PDF, JPG, JPEG, PNG ou GIF."
   },
   "spotRental": {
     "address": "Endereço",
