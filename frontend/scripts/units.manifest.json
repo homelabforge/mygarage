@@ -2438,8 +2438,8 @@
     {
       "path": "src/components/livelink/tankGeometry.ts",
       "disposition": "no unit behaviour",
-      "digest": "859e4dd45d9fbbe46c17b9b29e8658b1aefb9d02d5f30703beec2df4e8d25fbb",
-      "reason": "no unit behaviour: where TankGraphic's parts sit in its viewBox and how its status word shrinks to fit (2026-12-29, status fit). The body rects, the status box inside the outline (a rounded rect shrunk by the stroke and padding), and a step function over measured widths that drops the letter-spacing, then the font size to a floor, then breaks the word. ViewBox units and CSS sizes only; no quantity or unit."
+      "digest": "c22f990c1f4b4cb51816c57c1719a03c39062e459103c0693d927dfc6c9f9e13",
+      "reason": "no unit behaviour: where TankGraphic's parts sit in its viewBox and how its status word shrinks to fit (2026-12-29, status fit). The body rects, the status box inside the outline (a rounded rect shrunk by the stroke and padding), and a step function over measured widths that drops the letter-spacing, then the font size to a floor, then breaks the word. ViewBox units and CSS sizes only; no quantity or unit. 2026-12-29 (post-review): the status box width is floored to a whole unit and centred on the body, and the LIFT comment matches its numbers. ViewBox units only; no quantity or unit."
     },
     {
       "path": "src/components/maps/LastLocationMap.tsx",

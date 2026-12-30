@@ -59,6 +59,12 @@ describe('statusBox', () => {
     expect(box.y).toBeGreaterThan(levelBaseline(shape))
   })
 
+  it.each(SHAPES)('gives the %s status a whole-unit width', (shape) => {
+    // The browser measures in whole units: a 75.8 box read as 76 and let a
+    // word that wide through, to be clipped at 75.8.
+    expect(Number.isInteger(statusBox(shape).width)).toBe(true)
+  })
+
   it.each(SHAPES)('leaves the %s status room for two lines a word wide', (shape) => {
     // "Critical", "Hoch", "Alter / Messwert" sit at full size in this. Narrower
     // and every language would be shrinking.

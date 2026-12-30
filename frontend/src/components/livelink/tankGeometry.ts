@@ -47,8 +47,9 @@ const STATUS_FONT_STEP = 0.5
 /**
  * How far up the level and status move from their places by the middle. The
  * holding tank is short, so its status would reach into the bottom corners:
- * 4 up buys it about 11 units of width. The bottle's straight sides run past
- * its status, so it stays put.
+ * 4 up buys it about 11 units of width. The bottle's status dips 8 units into
+ * its corners too, but they're big, so that costs it only about 2.5 units of
+ * width and it stays put.
  */
 const LIFT: Record<TankShape, number> = { bottle: 0, holding: 4 }
 
@@ -80,8 +81,11 @@ function bodyInset(body: Body, y: number, clearance: number): number {
  * The box the status goes in: two lines under the level, as wide as the
  * inside of the outline allows at the narrower end of those lines, with the
  * padding all round. The inset only grows into a corner, so one end or the
- * other is the narrowest. Rounded inwards to a tenth, so the attributes read
- * cleanly.
+ * other is the narrowest.
+ *
+ * The width is floored to a whole unit and the box centred on the body. The
+ * browser measures widths in whole units, so a 75.8 box read as 76 and let a
+ * word clip at its edge.
  */
 export function statusBox(shape: TankShape): Box {
   const body = BODY[shape]
@@ -89,9 +93,8 @@ export function statusBox(shape: TankShape): Box {
   const height = STATUS_LINES * STATUS_LINE
   const clearance = OUTLINE_STROKE / 2 + STATUS_PAD
   const inset = Math.max(bodyInset(body, y, clearance), bodyInset(body, y + height, clearance))
-  const x = Math.ceil((body.x + inset) * 10) / 10
-  const width = Math.floor((body.x + body.width - inset - x) * 10) / 10
-  return { x, y, width, height }
+  const width = Math.floor(body.width - 2 * inset)
+  return { x: body.x + (body.width - width) / 2, y, width, height }
 }
 
 /** The status's current size. */

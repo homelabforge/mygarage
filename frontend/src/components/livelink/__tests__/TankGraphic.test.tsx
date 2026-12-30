@@ -19,6 +19,44 @@ const sizeOf = (rect: Element): { width: number; height: number } => ({
 /** The body's height in the viewBox; the fill is a share of it. */
 const BODY_HEIGHT = 116
 
+/**
+ * Lays every status out `text` wide in a `box`-wide box, one line high, at any
+ * size. jsdom measures nothing, so this is the only way the fit ever moves.
+ */
+function measureAs(text: number, box = 71): () => void {
+  const spies = [
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(text),
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(box),
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(12),
+  ]
+  return () => spies.forEach((spy) => spy.mockRestore())
+}
+
+/** A FontFaceSet stand-in whose `ready` the test settles, counting reads. */
+function fakeFonts(): { fonts: EventTarget; land: () => void; readyReads: () => number } {
+  let reads = 0
+  let land: () => void = () => {}
+  let ready = new Promise<void>((resolve) => (land = resolve))
+  const fonts = new EventTarget()
+  Object.defineProperty(fonts, 'ready', {
+    get: () => {
+      reads += 1
+      return ready
+    },
+  })
+  Object.defineProperty(document, 'fonts', { configurable: true, value: fonts })
+  return {
+    fonts,
+    land: () => {
+      land()
+      ready = new Promise<void>((resolve) => (land = resolve))
+    },
+    readyReads: () => reads,
+  }
+}
+
+const CRITICAL = 'Критический'
+
 describe('TankGraphic', () => {
   it('fills to the level, from the bottom', () => {
     const { container } = render(<TankGraphic level={72} tone="accent" label="Level 72%" />)
@@ -114,6 +152,81 @@ describe('TankGraphic', () => {
 
       await act(async () => landed())
       expect(measured).toBeGreaterThan(before)
+    } finally {
+      scrollWidth.mockRestore()
+      Reflect.deleteProperty(document, 'fonts')
+    }
+  })
+
+  it('shrinks a word too wide for its box down to the floor, then breaks it there', () => {
+    // 90 wide in a 71 box at every size: spacing, then size, then the break.
+    const restore = measureAs(90)
+    try {
+      render(<TankGraphic level={8} tone="danger" status={CRITICAL} label="Level 8%" />)
+
+      expect(screen.getByText(CRITICAL)).toHaveStyle({ fontSize: '7px', overflowWrap: 'anywhere' })
+    } finally {
+      restore()
+    }
+  })
+
+  it('starts a new status over at full size', () => {
+    // Without a fresh start a short word would keep the long one's floor.
+    let restore = measureAs(90)
+    try {
+      const { rerender } = render(<TankGraphic level={8} tone="danger" status={CRITICAL} label="Level 8%" />)
+      expect(screen.getByText(CRITICAL)).toHaveStyle({ fontSize: '7px' })
+      restore()
+      restore = measureAs(60)
+
+      rerender(<TankGraphic level={8} tone="danger" status="Низкий" label="Level 8%" />)
+
+      expect(screen.getByText('Низкий')).toHaveStyle({ fontSize: '11px', letterSpacing: '1px', overflowWrap: 'normal' })
+    } finally {
+      restore()
+    }
+  })
+
+  it('starts over when a font that was loading as it mounted lands', async () => {
+    // The `loading` came before the mount, so only the check on mount waits for it.
+    const { land } = fakeFonts()
+    let restore = measureAs(90)
+    try {
+      render(<TankGraphic level={8} tone="danger" status={CRITICAL} label="Level 8%" />)
+      expect(screen.getByText(CRITICAL)).toHaveStyle({ fontSize: '7px' })
+      restore()
+      restore = measureAs(60)
+
+      await act(async () => land())
+
+      expect(screen.getByText(CRITICAL)).toHaveStyle({ fontSize: '11px', overflowWrap: 'normal' })
+    } finally {
+      restore()
+      Reflect.deleteProperty(document, 'fonts')
+    }
+  })
+
+  it('stops listening for fonts once it unmounts', async () => {
+    const { fonts, land, readyReads } = fakeFonts()
+    let measured = 0
+    const scrollWidth = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(() => {
+      measured += 1
+      return 0
+    })
+    try {
+      const { unmount } = render(<TankGraphic level={8} tone="danger" status={CRITICAL} label="Level 8%" />)
+      unmount()
+      const reads = readyReads()
+      const measures = measured
+
+      await act(async () => land())
+      act(() => {
+        fonts.dispatchEvent(new Event('loading'))
+      })
+      await act(async () => land())
+
+      expect(readyReads()).toBe(reads)
+      expect(measured).toBe(measures)
     } finally {
       scrollWidth.mockRestore()
       Reflect.deleteProperty(document, 'fonts')
