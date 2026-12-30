@@ -60,6 +60,13 @@ vi.mock('react-i18next', () => {
 beforeEach(() => {
   publicSettings.values = {}
   i18nMock.interpolate = false
+  // A queued Once outlives a test that bails early, and the next test eats it.
+  // clearAllMocks keeps the queue, so these get a full reset.
+  vi.mocked(vehicleService.uploadPhoto).mockReset()
+  vi.mocked(vehicleService.setMainPhoto).mockReset()
+  vi.mocked(registrationCertificateService.parse).mockReset()
+  vi.mocked(visionConsentAsk).mockReset()
+  vi.mocked(vinService.decode).mockReset()
 })
 
 import { vinService } from '@/services/vinService'
@@ -470,7 +477,7 @@ describe('VehicleWizard: filing the certificate after the vehicle exists', () =>
     parse_token: 'tok-3',
   }
 
-  async function createWithImportFailing(failure: unknown): Promise<ReturnType<typeof vi.fn>> {
+  async function createWithImportFailing(failure: unknown, photos: File[] = []): Promise<ReturnType<typeof vi.fn>> {
     vi.mocked(registrationCertificateService.parse).mockResolvedValue(PARSE as never)
     vi.mocked(vehicleService.create).mockResolvedValue({ vin: VIN } as never)
     vi.mocked(registrationCertificateService.importForVehicle).mockRejectedValue(failure)
@@ -482,7 +489,8 @@ describe('VehicleWizard: filing the certificate after the vehicle exists', () =>
     fireEvent.click(screen.getByRole('button', { name: 'registrationImport.read' }))
     await screen.findAllByText('registrationImport.checkFields')
     fireEvent.click(screen.getByRole('button', { name: 'wizard.next' }))
-    await screen.findByLabelText('wizard.misc.uploadPhotos')
+    const photoInput = await screen.findByLabelText('wizard.misc.uploadPhotos')
+    if (photos.length > 0) fireEvent.change(photoInput, { target: { files: photos } })
     fireEvent.click(screen.getByRole('button', { name: 'wizard.next' }))
     await screen.findByTestId('wizard-certificate-review')
     fireEvent.click(screen.getByRole('button', { name: /wizard\.misc\.createVehicle/ }))
@@ -505,6 +513,27 @@ describe('VehicleWizard: filing the certificate after the vehicle exists', () =>
     const warning = vi.spyOn(toast, 'warning').mockImplementation(() => 0)
     await createWithImportFailing({ message: 'Network Error' })
     expect(warning).toHaveBeenCalledWith('registrationImport.importFailedAfterCreate')
+    warning.mockRestore()
+  })
+
+  it('a certificate and a photo that both fail are one warning, the certificate first', async () => {
+    i18nMock.interpolate = true
+    const warning = vi.spyOn(toast, 'warning').mockImplementation(() => 0)
+    vi.mocked(vehicleService.uploadPhoto).mockRejectedValueOnce({
+      isAxiosError: true,
+      message: 'Request failed with status code 413',
+      response: { status: 413, data: { detail: 'File size exceeds maximum of 10.0MB' } },
+    })
+    await createWithImportFailing({ message: 'Network Error' }, [new File(['x'], 'front.jpg', { type: 'image/jpeg' })])
+
+    // Two stacked, and the photo one covered the certificate one.
+    expect(warning).toHaveBeenCalledTimes(1)
+    expect(warning).toHaveBeenCalledWith('wizard.misc.addedWithProblems', {
+      description: [
+        'registrationImport.importFailedAfterCreate',
+        `wizard.misc.photoNotUploadedDetail ${JSON.stringify({ name: 'front.jpg', reason: 'File size exceeds maximum of 10.0MB' })}`,
+      ].join('\n'),
+    })
     warning.mockRestore()
   })
 })
@@ -610,18 +639,26 @@ describe('VehicleWizard: No VIN (#226)', () => {
     return screen.findByLabelText('wizard.misc.uploadPhotos')
   }
 
-  it('says a photo is over the size limit when it is picked, and leaves only that one out', async () => {
+  it('says each photo over the size limit on its own line when it is picked, and leaves only those out', async () => {
+    i18nMock.interpolate = true
     publicSettings.values = { upload_max_bytes: String(10 * 1024 * 1024) }
     render(<VehicleWizard onClose={vi.fn()} />)
     const input = await toPhotoStep()
     const big = new File(['x'], 'big.png', { type: 'image/png' })
     Object.defineProperty(big, 'size', { value: 10 * 1024 * 1024 + 1 })
+    const huge = new File(['x'], 'huge.png', { type: 'image/png' })
+    Object.defineProperty(huge, 'size', { value: 20 * 1024 * 1024 })
     const exact = new File(['x'], 'exact.png', { type: 'image/png' })
     Object.defineProperty(exact, 'size', { value: 10 * 1024 * 1024 })
 
-    fireEvent.change(input, { target: { files: [big, exact] } })
-    expect(screen.getByRole('alert')).toHaveTextContent('big.png: photoUpload.errorTooLarge')
-    expect(screen.getAllByText('wizard.misc.photoFileEntry')).toHaveLength(1)
+    fireEvent.change(input, { target: { files: [big, huge, exact] } })
+    const line = (name: string): string =>
+      `wizard.misc.photoNotUploadedDetail ${JSON.stringify({ name, reason: `photoUpload.errorTooLarge ${JSON.stringify({ size: 10 })}` })}`
+    const alert = screen.getByRole('alert')
+    expect(alert.textContent).toBe(`${line('big.png')}\n${line('huge.png')}`)
+    // Without it the line break renders as a space.
+    expect(alert).toHaveClass('whitespace-pre-line')
+    expect(screen.getAllByText(/^wizard\.misc\.photoFileEntry/)).toHaveLength(1)
 
     fireEvent.change(input, { target: { files: [exact] } })
     expect(screen.queryByText(/photoUpload\.errorTooLarge/)).not.toBeInTheDocument()

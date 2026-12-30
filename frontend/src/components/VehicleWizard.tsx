@@ -287,9 +287,17 @@ export default function VehicleWizard({ onClose, onSuccess }: VehicleWizardProps
       const maxBytes = uploadMaxBytes(publicSettings)
       const tooLarge = maxBytes === null ? [] : picked.filter((file) => file.size > maxBytes)
       // Said here, before the vehicle is created, not after the upload fails.
+      // One line a file, the same shape as the warning after the create.
       setPhotoError(
         maxBytes !== null && tooLarge.length > 0
-          ? `${tooLarge.map((file) => file.name).join(', ')}: ${t('photoUpload.errorTooLarge', { size: megabytes(maxBytes) })}`
+          ? tooLarge
+              .map((file) =>
+                t('wizard.misc.photoNotUploadedDetail', {
+                  name: file.name,
+                  reason: t('photoUpload.errorTooLarge', { size: megabytes(maxBytes) }),
+                }),
+              )
+              .join('\n')
           : null,
       )
       setPhotoFiles(picked.filter((file) => !tooLarge.includes(file)))
@@ -377,6 +385,7 @@ export default function VehicleWizard({ onClose, onSuccess }: VehicleWizardProps
       // (no second model call), and the taxes come from that read, by code.
       // The vehicle exists either way: a failure here is a toast, and the
       // import can be redone from the vehicle's settings.
+      let certificateProblem: string | null = null
       if (certificate) {
         try {
           await registrationCertificateService.importForVehicle(createdVehicle.vin, certificate.file, {
@@ -387,22 +396,21 @@ export default function VehicleWizard({ onClose, onSuccess }: VehicleWizardProps
               .filter((code) => selectedTaxes.has(code)),
           })
         } catch (importError: unknown) {
-          toast.warning(
-            t(
-              isReadTimedOut(importError)
-                ? 'registrationImport.importTimedOutAfterCreate'
-                : 'registrationImport.importFailedAfterCreate',
-            ),
+          certificateProblem = t(
+            isReadTimedOut(importError)
+              ? 'registrationImport.importTimedOutAfterCreate'
+              : 'registrationImport.importFailedAfterCreate',
           )
         }
       }
 
+      // Said together at the end: one toast a photo stacked up, and only the last could be read.
+      const failures: string[] = []
+      let failedUploads = 0
       // Upload photos if any, set first one as main photo
       if (photoFiles.length > 0) {
         let firstPhotoFilename: string | null = null
         let mainPhotoName = ''
-        // Said together at the end: one toast a photo stacked up, and only the last could be read.
-        const failures: string[] = []
         for (const file of photoFiles) {
           // The vehicle exists by now, so a photo that fails is a toast. Failing
           // the wizard instead would have the next try create the vehicle twice.
@@ -421,7 +429,7 @@ export default function VehicleWizard({ onClose, onSuccess }: VehicleWizardProps
             )
           }
         }
-        const failedUploads = failures.length
+        failedUploads = failures.length
         // Set the first uploaded photo as the main photo
         if (firstPhotoFilename) {
           try {
@@ -435,14 +443,22 @@ export default function VehicleWizard({ onClose, onSuccess }: VehicleWizardProps
             )
           }
         }
-        if (failures.length > 0) {
-          toast.warning(
-            failedUploads > 0
-              ? t('wizard.misc.photosNotUploaded', { count: failedUploads })
-              : t('wizard.misc.mainPhotoNotSet'),
-            { description: failures.join('\n') },
-          )
-        }
+      }
+
+      // One warning for the whole create, the certificate included. Two stacked and the photo one covered it.
+      if (certificateProblem !== null && failures.length > 0) {
+        toast.warning(t('wizard.misc.addedWithProblems'), {
+          description: [certificateProblem, ...failures].join('\n'),
+        })
+      } else if (certificateProblem !== null) {
+        toast.warning(certificateProblem)
+      } else if (failures.length > 0) {
+        toast.warning(
+          failedUploads > 0
+            ? t('wizard.misc.photosNotUploaded', { count: failedUploads })
+            : t('wizard.misc.mainPhotoNotSet'),
+          { description: failures.join('\n') },
+        )
       }
 
       // Success
@@ -999,7 +1015,7 @@ export default function VehicleWizard({ onClose, onSuccess }: VehicleWizardProps
                   : t('wizard.misc.photoUploadHelp', { size: photoMaxMb })}
               </p>
               {photoError && (
-                <p role="alert" className="text-sm text-danger mt-2">
+                <p role="alert" className="text-sm text-danger mt-2 whitespace-pre-line">
                   {photoError}
                 </p>
               )}

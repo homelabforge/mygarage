@@ -2037,6 +2037,7 @@
       "photosNotUploaded_other": "The vehicle was added, but {{count}} photos didn't upload",
       "photoNotUploadedDetail": "{{name}}: {{reason}}",
       "mainPhotoNotSet": "The vehicle was added, but its main photo wasn't set",
+      "addedWithProblems": "The vehicle was added, but some of it didn't save",
       "mainPhotoNotSetDetail": "{{name}} wasn't made the main photo: {{reason}}",
       "selectedPhotos": "Selected: {{count}} photo(s)",
       "photoFileEntry": "{{name}} ({{size}} MB)",
