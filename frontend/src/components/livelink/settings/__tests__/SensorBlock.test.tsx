@@ -316,6 +316,36 @@ describe('SensorBlock', () => {
     expect(screen.queryByText('integrations.sensorStatusFailed')).not.toBeInTheDocument()
   })
 
+  it("reloads the sensor and its readings after a 409, and shows the server's contents and lines", async () => {
+    // Someone flipped the tank to grey water after this block loaded: the PUT
+    // answers 409, and what's on screen has to come back to the server's.
+    svc.updateDevice.mockRejectedValue({
+      isAxiosError: true,
+      response: { status: 409, data: { detail: 'Someone else changed what this tank holds. Reload and try again.' } },
+    })
+    svc.getDeviceReadings
+      .mockResolvedValueOnce(levelReadings(['low', 'critical']))
+      .mockResolvedValueOnce(levelReadings(['high', 'critical_high']))
+    const { onChanged, rerender } = renderBlock()
+    // Stands in for the drawer: a change with no device reloads the list,
+    // which now holds grey water.
+    onChanged.mockImplementation((updated) => {
+      if (!updated) rerender(sensor({ tank_contents: 'grey_water' }))
+    })
+    const picker = await screen.findByRole('combobox', { name: 'integrations.tankContentsFor' })
+    expect(await screen.findByText('alerts for Front tank over 1')).toHaveAttribute('data-lines', 'low+critical')
+
+    fireEvent.change(picker, { target: { value: 'fresh_water' } })
+
+    await waitFor(() => expect(svc.getDeviceReadings).toHaveBeenCalledTimes(2))
+    expect(toast.error).toHaveBeenCalled()
+    expect(onChanged).toHaveBeenCalledWith()
+    expect(contentsPicker()).toHaveValue('grey_water')
+    await waitFor(() =>
+      expect(screen.getByText('alerts for Front tank over 1')).toHaveAttribute('data-lines', 'high+critical_high'),
+    )
+  })
+
   it("stays on the server's contents when the PUT fails, and reloads nothing (guard)", async () => {
     // Guard: the select only moves when a device comes back; the test above it is its pair.
     svc.updateDevice.mockRejectedValue(new Error('boom'))

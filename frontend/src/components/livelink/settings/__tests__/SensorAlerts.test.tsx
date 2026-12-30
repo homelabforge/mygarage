@@ -68,8 +68,15 @@ const READINGS: DeviceReading[] = [
 
 const renderAlerts = (readings: DeviceReading[] = READINGS) => {
   const onSaved = vi.fn()
-  const view = render(<SensorAlerts readings={readings} sensorLabel="Tank 1" onSaved={onSaved} />)
-  return { onSaved, ...view }
+  const onStale = vi.fn()
+  const view = render(<SensorAlerts readings={readings} sensorLabel="Tank 1" onSaved={onSaved} onStale={onStale} />)
+  return { onSaved, onStale, ...view }
+}
+
+/** The 409 a line save answers when the tank's contents changed under it. */
+const CONTENTS_MOVED = {
+  isAxiosError: true,
+  response: { status: 409, data: { detail: "This tank's contents changed while its alert lines were being saved. Reload and try again." } },
 }
 
 const field = (name: string): HTMLInputElement => screen.getByRole('textbox', { name })
@@ -208,12 +215,56 @@ describe('SensorAlerts', () => {
     expect(field('Battery: Low').value).toBe('15')
   })
 
+  it('reloads after a 409, and the fields show the server\'s lines with the reason still up', async () => {
+    // Grey water landed while these Low lines were on their way: the server
+    // refused them, so the fields must come back to what it holds now.
+    updateParameter.mockRejectedValue(CONTENTS_MOVED)
+    const { onSaved, onStale, rerender } = renderAlerts()
+    type('Level: Low', '30')
+
+    fireEvent.click(save())
+
+    await waitFor(() => expect(onStale).toHaveBeenCalledTimes(1))
+    expect(onSaved).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert')).toHaveTextContent("This tank's contents changed")
+
+    // What the block's reload hands back: the holding tank's pair.
+    const reloaded = [
+      reading({
+        param_key: LEVEL,
+        display_name: 'Tank 1 level',
+        warning_max: 75,
+        critical_max: 90,
+        alert_lines: ['high', 'critical_high'],
+      }),
+      READINGS[2],
+    ]
+    rerender(<SensorAlerts readings={reloaded} sensorLabel="Tank 1" onSaved={onSaved} onStale={onStale} />)
+
+    expect(field('Level: High').value).toBe('75')
+    expect(field('Level: Critical').value).toBe('90')
+    expect(screen.queryByRole('textbox', { name: 'Level: Low' })).not.toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent("This tank's contents changed")
+  })
+
+  it("doesn't reload after a save that failed for another reason (guard)", async () => {
+    // A server error, not a conflict: the fields keep what was typed.
+    updateParameter.mockRejectedValue({ isAxiosError: true, response: { status: 500, data: {} } })
+    const { onStale } = renderAlerts()
+    type('Battery: Low', '15')
+
+    fireEvent.click(save())
+
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(onStale).not.toHaveBeenCalled()
+  })
+
   it('shows what the server holds once the readings reload', () => {
     const { rerender } = renderAlerts()
     type('Battery: Low', '15')
 
     const reloaded = READINGS.map((r) => (r.param_key === BATTERY ? { ...r, warning_min: 17 } : r))
-    rerender(<SensorAlerts readings={reloaded} sensorLabel="Tank 1" onSaved={vi.fn()} />)
+    rerender(<SensorAlerts readings={reloaded} sensorLabel="Tank 1" onSaved={vi.fn()} onStale={vi.fn()} />)
 
     expect(field('Battery: Low').value).toBe('17')
     expect(save()).toBeDisabled()
@@ -316,7 +367,7 @@ describe('SensorAlerts: a holding tank', () => {
     const { rerender } = renderAlerts()
     type('Level: Low', '30')
 
-    rerender(<SensorAlerts readings={HOLDING} sensorLabel="Tank 1" onSaved={vi.fn()} />)
+    rerender(<SensorAlerts readings={HOLDING} sensorLabel="Tank 1" onSaved={vi.fn()} onStale={vi.fn()} />)
 
     expect(field('Level: High').value).toBe('75')
     expect(field('Level: Critical').value).toBe('90')

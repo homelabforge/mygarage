@@ -9,7 +9,7 @@ import { getActiveDecimalMark } from '@/constants/i18n'
 import { livelinkService } from '@/services/livelinkService'
 import type { DeviceReading, LiveLinkParameterUpdate } from '@/types/livelink'
 import { parseDecimalInput, toInputText } from '@/utils/decimalInput'
-import { getActionErrorMessage } from '@/utils/httpErrorHandler'
+import { getActionErrorMessage, parseApiError } from '@/utils/httpErrorHandler'
 import { sensorReadingName } from '@/utils/sensorReadings'
 import { getParamDisplayName } from '@/utils/telemetryUnits'
 
@@ -68,6 +68,11 @@ interface Props {
   sensorLabel?: string
   /** Called after a save, so the block reloads the readings. */
   onSaved: () => void
+  /**
+   * Called when a save answers 409: the tank's contents changed under it, so
+   * the block reloads the readings and the fields come back to the server's.
+   */
+  onStale: () => void
 }
 
 /** What each field shows, keyed `${param_key}:${line}`. */
@@ -103,7 +108,7 @@ function parseLine(text: string): number | null | 'invalid' {
   return result.value
 }
 
-export default function SensorAlerts({ readings, sensorLabel, onSaved }: Props): ReactElement | null {
+export default function SensorAlerts({ readings, sensorLabel, onSaved, onStale }: Props): ReactElement | null {
   const { t } = useTranslation('settings')
   const headingId = useId()
   const fieldIdPrefix = useId()
@@ -113,6 +118,8 @@ export default function SensorAlerts({ readings, sensorLabel, onSaved }: Props):
   // reader's way, and it's the stored number that's sent, never their text.
   const [edited, setEdited] = useState<ReadonlySet<string>>(() => new Set())
   const [saveError, setSaveError] = useState<string | null>(null)
+  // A 409's message has to outlive the reload it asks for, which re-seeds.
+  const [keepErrorOnReload, setKeepErrorOnReload] = useState(false)
   const [busy, setBusy] = useState(false)
 
   // New readings (after a save, a rename, a relink) show what the server
@@ -123,7 +130,8 @@ export default function SensorAlerts({ readings, sensorLabel, onSaved }: Props):
     setSeen(readings)
     setDrafts(draftsFor(readings))
     setEdited(new Set())
-    setSaveError(null)
+    if (keepErrorOnReload) setKeepErrorOnReload(false)
+    else setSaveError(null)
   }
 
   const rows = readings.flatMap((reading) => {
@@ -165,6 +173,10 @@ export default function SensorAlerts({ readings, sensorLabel, onSaved }: Props):
       onSaved()
     } catch (error) {
       setSaveError(getActionErrorMessage(error, t('integrations.saveAlertsAction')))
+      if (parseApiError(error).status === 409) {
+        setKeepErrorOnReload(true)
+        onStale()
+      }
     } finally {
       setBusy(false)
     }

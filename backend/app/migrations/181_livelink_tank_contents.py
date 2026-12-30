@@ -13,8 +13,8 @@ has to keep working after the code it would have imported moves on.
 
 Then a supply tank's level (propane, fresh water) loses its high pair,
 ``warning_max`` and ``critical_max``: a supply warns as it empties, and a High
-line carried from before would alert on a full bottle. A High or Critical high
-band those lines notified goes too, with its retry hold. Only the level a
+line carried from before would alert on a full bottle. The retry hold goes
+with them, and so does a High or Critical high band they notified. Only the level a
 Mopeka sensor's id makes (``mopeka-t3`` makes ``PROPANE_T3_LEVEL_PCT``), so a
 battery's lines and a key no sensor makes are left alone. A rerun leaves a
 sensor switched to grey or black water since, whose high lines are its own.
@@ -116,11 +116,14 @@ def _drop_supply_high_lines(conn: Connection) -> None:
         for device_id in rows
         if (match := _SENSOR_ID.match(device_id)) is not None
     ]
-    sets = ", ".join(f"{c} = NULL" for c in columns)
     carried = " OR ".join(f"{c} IS NOT NULL" for c in columns)
-    # A High band was notified by the lines going, so it goes too, with its
-    # retry hold. A Low one came from lines that stay.
-    band_sets = ", ".join(f"{c} = NULL" for c in ("alert_state", "alert_retry_at") if c in present)
+    # Every line change clears the retry hold, as the app does: a failed High
+    # send leaves a hold with no band, which would hold back a real Low alert.
+    hold = ["alert_retry_at"] if "alert_retry_at" in present else []
+    sets = ", ".join(f"{c} = NULL" for c in [*columns, *hold])
+    # A High band was notified by the lines going, so it goes too. A Low one
+    # came from lines that stay.
+    band_sets = ", ".join(f"{c} = NULL" for c in ("alert_state", *hold))
     dropped = cleared = 0
     for key in keys:
         dropped += conn.execute(

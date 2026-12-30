@@ -229,9 +229,9 @@ def test_181_clears_the_band_the_dropped_lines_notified(
     engine_for_migration: tuple[str, Engine, str],
 ) -> None:
     """A level that notified High or Critical high had that band from the
-    lines 181 drops, so the band and its retry hold go with them. A Low band
-    came from lines that stay, so it stays, and so does everything on a key
-    181 leaves alone."""
+    lines 181 drops, so the band goes with them. A Low band came from lines
+    that stay, so it stays, but its hold goes: every line change clears the
+    hold. A key 181 leaves alone keeps everything."""
     _dialect, engine, _url = engine_for_migration
     _make_180_table(engine)
     _make_180_parameters(engine)
@@ -240,11 +240,37 @@ def test_181_clears_the_band_the_dropped_lines_notified(
 
     assert _alerts(engine) == {
         "PROPANE_T1_LEVEL_PCT": (None, False),
-        "PROPANE_T2_LEVEL_PCT": ("low", True),
+        "PROPANE_T2_LEVEL_PCT": ("low", False),
         "PROPANE_T1_SENSOR_BATT_PCT": ("high", True),
         "PROPANE_T01_LEVEL_PCT": ("high", True),
         "PROPANE_T4_LEVEL_PCT": ("critical_high", True),
     }
+
+
+def test_181_clears_a_hold_with_no_band_when_its_lines_go(
+    engine_for_migration: tuple[str, Engine, str],
+) -> None:
+    """A High send that failed leaves a hold and no band (the band is stored
+    only once a send lands). Kept, that hold would hold back a real Low alert
+    on the level until it ran out."""
+    _dialect, engine, _url = engine_for_migration
+    _make_180_table(engine)
+    _make_180_parameters(engine)
+    with engine.begin() as conn:
+        _insert(conn, 50, "mopeka-t5", "generic_mqtt", "mopeka")
+        conn.execute(
+            text(
+                f"INSERT INTO {_PARAMS} (id, param_key, warning_min, warning_max, "
+                "critical_min, critical_max, alert_state, alert_retry_at) "
+                "VALUES (50, 'PROPANE_T5_LEVEL_PCT', 25, 90, NULL, NULL, NULL, :hold)"
+            ),
+            {"hold": "2099-01-01 00:00:00"},
+        )
+
+    _load().upgrade(engine)
+
+    assert _lines(engine)["PROPANE_T5_LEVEL_PCT"] == (25.0, None, None, None)
+    assert _alerts(engine)["PROPANE_T5_LEVEL_PCT"] == (None, False)
 
 
 def test_181_rerun_keeps_a_waste_tank_s_high_lines(
@@ -264,9 +290,10 @@ def test_181_rerun_keeps_a_waste_tank_s_high_lines(
         conn.execute(
             text(
                 f"UPDATE {_PARAMS} SET warning_min = NULL, critical_min = NULL, "
-                "warning_max = 75, critical_max = 90, alert_state = 'high' "
-                "WHERE param_key = 'PROPANE_T2_LEVEL_PCT'"
-            )
+                "warning_max = 75, critical_max = 90, alert_state = 'high', "
+                "alert_retry_at = :hold WHERE param_key = 'PROPANE_T2_LEVEL_PCT'"
+            ),
+            {"hold": _HOLD},
         )
 
     mod.upgrade(engine)

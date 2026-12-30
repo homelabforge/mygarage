@@ -11,7 +11,7 @@ import { livelinkService } from '@/services/livelinkService'
 import type { DeviceReadingsResponse, LiveLinkDevice, LiveLinkDeviceUpdate } from '@/types/livelink'
 import type { PresetInfo } from '@/types/livelinkTopicMap'
 import type { Vehicle } from '@/types/vehicle'
-import { getActionErrorMessage } from '@/utils/httpErrorHandler'
+import { getActionErrorMessage, parseApiError } from '@/utils/httpErrorHandler'
 import { offeredContents, tankContentsOptions } from '../tankContents'
 import DeviceReadingsList from './DeviceReadingsList'
 import SensorAlerts from './SensorAlerts'
@@ -85,6 +85,12 @@ export default function SensorBlock({ device, preset, vehicles, onChanged }: Pro
       await loadReadings()
     } catch (error) {
       toast.error(getActionErrorMessage(error, t('integrations.saveSettingsAction')))
+      // A 409: someone changed this sensor since it loaded (its contents, say).
+      // The drawer reloads it and the readings follow, so the screen shows the server's.
+      if (parseApiError(error).status === 409) {
+        onChanged()
+        await loadReadings()
+      }
     } finally {
       setBusy(false)
     }
@@ -234,6 +240,7 @@ export default function SensorBlock({ device, preset, vehicles, onChanged }: Pro
             readings={readings.readings}
             sensorLabel={device.label ?? undefined}
             onSaved={() => void loadReadings()}
+            onStale={() => void loadReadings()}
           />
         </>
       ) : null}

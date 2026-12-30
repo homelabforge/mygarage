@@ -12,7 +12,7 @@ from __future__ import annotations
 import itertools
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -267,13 +267,8 @@ async def test_a_legacy_sensor_still_flips(
 # ---------------------------------------------------------------------------
 
 
-async def test_a_rename_that_fails_takes_the_flip_with_it(
-    client, auth_headers, db_session: AsyncSession, sensors: MakeSensor, monkeypatch
-):
-    """The flip and its reset committed before the rename ran, so a failed
-    rename answered with an error and still threw away the old lines. Red
-    before the fix: grey water and High 75 in a fresh session."""
-    sensor = await sensors("propane")
+async def _seed_low_band(db_session: AsyncSession, sensor: _Sensor) -> datetime:
+    """Low lines 30/12 on the sensor's level, a notified Low band and a hold. Returns the hold."""
     hold = utc_now().replace(microsecond=0) + timedelta(minutes=30)
     param = (
         await db_session.execute(
@@ -283,6 +278,31 @@ async def test_a_rename_that_fails_takes_the_flip_with_it(
     param.warning_min, param.critical_min = 30.0, 12.0
     param.alert_state, param.alert_retry_at = "low", hold
     await db_session.commit()
+    return hold
+
+
+async def _display_name(db_session: AsyncSession, sensor: _Sensor) -> str | None:
+    """The level's display name as committed, from a session of its own."""
+    async with _other(db_session) as other:
+        return (
+            await other.execute(
+                select(LiveLinkParameter.display_name).where(
+                    LiveLinkParameter.param_key == sensor.key
+                )
+            )
+        ).scalar_one()
+
+
+async def test_a_rename_that_fails_saves_none_of_the_edit(
+    client, auth_headers, db_session: AsyncSession, sensors: MakeSensor, monkeypatch
+):
+    """The flip and its reset committed before the rename ran, so a failed
+    rename answered with an error and still threw away the old lines. Red
+    before the fix: grey water and High 75 in a fresh session. The rename now
+    runs before the flip is staged, so this one fails with nothing of the
+    flip in the session yet; the test below fails after it's staged."""
+    sensor = await sensors("propane")
+    hold = await _seed_low_band(db_session, sensor)
 
     def _fails(*_args: Any) -> str:
         raise RuntimeError("rename failed")
@@ -303,6 +323,61 @@ async def test_a_rename_that_fails_takes_the_flip_with_it(
         hold,
         "Tank",
     )
+
+
+async def test_a_failure_after_the_flip_is_staged_takes_the_rename_with_it(
+    client, auth_headers, db_session: AsyncSession, sensors: MakeSensor, monkeypatch
+):
+    """It fails after the flip is staged, with everything flushed into the
+    transaction: the label, the renamed readings, the contents and the reset
+    lines. None of it may land. A step that committed on its own (the rename,
+    the flip) would outlive the failed request."""
+    sensor = await sensors("propane")
+    hold = await _seed_low_band(db_session, sensor)
+    name_before = await _display_name(db_session, sensor)
+    stage = livelink_service.stage_contents_change
+    staged: list[tuple[Any, ...]] = []
+
+    async def _stage_then_fail(db: AsyncSession, *args: Any) -> None:
+        await stage(db, *args)
+        await db.flush()
+        # What the request had staged, read inside its own transaction.
+        device = (
+            await db.execute(
+                select(LiveLinkDevice.tank_contents, LiveLinkDevice.label).where(
+                    LiveLinkDevice.device_id == sensor.device_id
+                )
+            )
+        ).one()
+        level = (
+            await db.execute(
+                select(LiveLinkParameter.warning_max, LiveLinkParameter.display_name).where(
+                    LiveLinkParameter.param_key == sensor.key
+                )
+            )
+        ).one()
+        staged.append((*device, *level))
+        raise RuntimeError("after the stage")
+
+    monkeypatch.setattr(livelink_service, "stage_contents_change", _stage_then_fail)
+
+    with pytest.raises(RuntimeError, match="after the stage"):
+        await client.put(
+            f"{DEVICES}/{sensor.device_id}",
+            json={"label": "Grey tank", "tank_contents": "grey_water"},
+            headers=auth_headers,
+        )
+
+    # The flip, its reset and the rename were all in the transaction.
+    assert staged == [("grey_water", "Grey tank", HOLDING[2], "Grey tank level")]
+    assert await _stored(db_session, sensor) == (
+        "propane",
+        (30.0, 12.0, None, None),
+        "low",
+        hold,
+        "Tank",
+    )
+    assert await _display_name(db_session, sensor) == name_before
 
 
 async def test_a_rename_and_a_flip_land_together(
