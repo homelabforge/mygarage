@@ -147,7 +147,7 @@ class FileUploadService:
         if file_ext not in config.allowed_extensions:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Invalid file extension. Allowed: {', '.join(config.allowed_extensions)}",
+                detail=f"Invalid file extension. Allowed: {', '.join(sorted(config.allowed_extensions))}",
             )
 
         # Validate MIME type
@@ -155,7 +155,7 @@ class FileUploadService:
         if content_type not in config.allowed_mimes:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Invalid file type. Allowed: {', '.join(config.allowed_mimes)}",
+                detail=f"Invalid file type. Allowed: {', '.join(sorted(config.allowed_mimes))}",
             )
 
         # Check file size BEFORE reading into memory

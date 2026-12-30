@@ -5,10 +5,13 @@ import RecordAttachmentUpload from '../RecordAttachmentUpload'
 
 const apiPost = vi.fn()
 vi.mock('../../services/api', () => ({ default: { post: (...a: unknown[]) => apiPost(...a) } }))
+const publicSettings = vi.hoisted(() => ({ values: {} as Record<string, string> }))
+vi.mock('../../hooks/queries/usePublicSettings', () => ({ usePublicSettings: () => publicSettings.values }))
 
 beforeEach(() => {
   vi.clearAllMocks()
   apiPost.mockResolvedValue({ data: {} })
+  publicSettings.values = { upload_max_bytes: String(10 * 1024 * 1024) }
 })
 
 const VISIT_URL = '/service-visits/5/attachments'
@@ -32,6 +35,16 @@ describe('RecordAttachmentUpload — validation + upload wiring', () => {
     expect(screen.getByText('vehicles:serviceVisitAttachmentUpload.errorInvalidType')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'serviceVisitAttachmentUpload.upload' })).not.toBeInTheDocument()
     expect(apiPost).not.toHaveBeenCalled()
+  })
+
+  it('refuses a file over the served limit', async () => {
+    const user = userEvent.setup()
+    render(<RecordAttachmentUpload uploadUrl={VISIT_URL} onUploadSuccess={vi.fn()} />)
+    const big = new File(['x'], 'scan.pdf', { type: 'application/pdf' })
+    Object.defineProperty(big, 'size', { value: 10 * 1024 * 1024 + 1 })
+    await user.upload(dropzone(), big)
+    expect(screen.getByText('vehicles:serviceVisitAttachmentUpload.errorTooLarge')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'serviceVisitAttachmentUpload.upload' })).not.toBeInTheDocument()
   })
 
   it('refuses a .pdf named file typed image/heic: the name AND the type have to pass', async () => {

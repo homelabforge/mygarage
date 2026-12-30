@@ -261,9 +261,13 @@ export default function SettingsFilesTab(): React.ReactElement {
               <p className="text-sm text-garage-text-muted">
                 {t('filesTab.aboutWindowStickersBody')}
               </p>
-              <p className="text-sm text-garage-text-muted mt-2">
-                <strong>{t('filesTab.supportedFormatsLabel')}</strong> {t('filesTab.supportedFormatsValue')}
-              </p>
+              {/* Stickers go by the documents limit. Not loaded, it's left out like the limits above. */}
+              {limits && (
+                <p className="text-sm text-garage-text-muted mt-2">
+                  <strong>{t('filesTab.supportedFormatsLabel')}</strong>{' '}
+                  {t('filesTab.supportedFormatsValue', { size: formatMegabytes(limits.documents.max_size_bytes) })}
+                </p>
+              )}
               <p className="text-sm text-garage-text-muted mt-2">
                 <strong>{t('filesTab.noteLabel')}</strong> {t('filesTab.windowStickerVehicleNote')}
               </p>

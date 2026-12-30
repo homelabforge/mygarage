@@ -34,6 +34,12 @@ vi.mock('../../services/vehicleService', () => ({
   },
 }))
 
+const publicSettings = vi.hoisted(() => ({ values: {} as Record<string, string> }))
+vi.mock('../../hooks/queries/usePublicSettings', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../hooks/queries/usePublicSettings')>()),
+  usePublicSettings: () => publicSettings.values,
+}))
+
 import { vinService } from '@/services/vinService'
 
 const mockedVinService = vi.mocked(vinService)
@@ -583,6 +589,7 @@ describe('VehicleWizard: No VIN (#226)', () => {
   }
 
   it('says a photo is over the size limit when it is picked, and leaves only that one out', async () => {
+    publicSettings.values = { upload_max_bytes: String(10 * 1024 * 1024) }
     render(<VehicleWizard onClose={vi.fn()} />)
     const input = await toPhotoStep()
     const big = new File(['x'], 'big.png', { type: 'image/png' })

@@ -890,7 +890,7 @@
   "filesTab": {
     "aboutWindowStickersBody": "Naklejki na szybę (etykiety Monroney) to wymagane przez prawo federalne USA etykiety na nowych pojazdach, zawierające cenę MSRP, zużycie paliwa, wyposażenie standardowe i opcjonalne. Prześlij naklejkę na szybę swojego pojazdu, aby automatycznie uzupełnić dane o cenie i specyfikacji.",
     "supportedFormatsLabel": "Obsługiwane formaty:",
-    "supportedFormatsValue": "PDF, JPG, PNG (do 10 MB)",
+    "supportedFormatsValue": "PDF, JPG, JPEG, PNG (do {{size}} MB)",
     "noteLabel": "Uwaga:",
     "windowStickerVehicleNote": "Naklejki na szybę są dostępne tylko dla samochodów osobowych i ciężarowych, a nie dla kamperów, przyczep ani naczep kempingowych typu fifth wheel."
   },

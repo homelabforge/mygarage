@@ -78,7 +78,7 @@
     "receiptDraftEmpty": "Le brouillon ne contient aucun champ exploitable.",
     "receiptAttachments": "Reçu",
     "attachReceipt": "Joindre {{name}} à ce plein lors de l’enregistrement",
-    "receiptNotAttachable": "Impossible de joindre {{name}} au plein : les pièces jointes doivent être des fichiers PDF, JPEG, PNG ou GIF.",
+    "receiptNotAttachable": "Impossible de joindre {{name}} au plein : les pièces jointes doivent être des fichiers PDF, JPG, JPEG, PNG ou GIF.",
     "receiptAttachFailed": "Le plein a été enregistré, mais l’ajout de {{name}} a échoué : {{message}}",
     "fuelTypeUsed": "Carburant utilisé (ce plein)",
     "fuelTypeUsedHint": "Disponible car ce véhicule dispose d’une capacité de carburant secondaire.",
@@ -847,7 +847,7 @@
     "reminderIntervalRequired": "Ligne {{number}} : saisissez un intervalle de rappel",
     "reminderDistanceOrHours": "Ligne {{number}} : utilisez un intervalle en distance ou en heures moteur, pas les deux",
     "readInvoice": "Lire une facture",
-    "readInvoiceHint": "Remplissez cette visite à partir d’une facture d’atelier, d’un ordre de réparation ou d’un devis (PDF ou photo). Rien n’est enregistré tant que vous n’enregistrez pas la visite.",
+    "readInvoiceHint": "Remplissez cette visite à partir d’une facture d’atelier, d’un ordre de réparation ou d’un devis (PDF, JPG, JPEG, PNG, WEBP, HEIC ou HEIF). Rien n’est enregistré tant que vous n’enregistrez pas la visite.",
     "readingInvoice": "Lecture de la facture… Une facture longue peut prendre plus d’une minute.",
     "invoiceRead": "{{count}} lignes lues depuis {{source}}. Vérifiez-les avant d’enregistrer.",
     "invoiceRead_one": "{{count}} ligne lue depuis {{source}}. Vérifiez-la avant d’enregistrer.",
@@ -872,7 +872,7 @@
     "invoiceReplace": "Remplacer",
     "invoiceConsentBody": "Pour lire une facture, il faut l’envoyer (ou le texte qui en a été extrait) au service d’IA ci-dessous, qui se trouve hors de votre réseau.",
     "invoiceAdd": "Ajouter",
-    "invoiceNotAttachable": "{{name}} ne peut pas être joint à la visite : les pièces jointes acceptent les fichiers PDF, JPEG, PNG ou GIF."
+    "invoiceNotAttachable": "{{name}} ne peut pas être joint à la visite : les pièces jointes acceptent les fichiers PDF, JPG, JPEG, PNG ou GIF."
   },
   "spotRental": {
     "address": "Adresse",

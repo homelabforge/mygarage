@@ -5,7 +5,7 @@ import { useUploadDocument } from '../hooks/queries/useDocuments'
 import { actionErrorMessage } from '../utils/httpErrorHandler'
 import { applyControlledFieldErrors } from '../utils/apiFormErrors'
 import { usePublicSettings } from '../hooks/queries/usePublicSettings'
-import { documentMaxBytes, megabytes } from '../utils/uploadLimits'
+import { documentMaxBytes, documentMaxMb, megabytes } from '../utils/uploadLimits'
 import { Button, Dialog, IconButton, Mono, Field, Input, Select, Textarea } from './ui'
 
 interface DocumentUploadProps {
@@ -57,7 +57,7 @@ export default function DocumentUpload({ vin, onSuccess, onClose }: DocumentUplo
   const handleFile = (selectedFile: File) => {
     // Validate file type
     const ext = selectedFile.name.split('.').pop()?.toLowerCase()
-    const validExtensions = ['pdf', 'doc', 'docx', 'txt', 'jpg', 'jpeg', 'png', 'webp', 'xls', 'xlsx', 'csv']
+    const validExtensions = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'txt', 'csv', 'jpg', 'jpeg', 'png']
 
     if (!ext || !validExtensions.includes(ext)) {
       setError(t('documentUpload.misc.invalidFileType'))
@@ -179,7 +179,7 @@ export default function DocumentUpload({ vin, onSuccess, onClose }: DocumentUplo
               {t('documentUpload.misc.dragDropPrompt')}
             </p>
             <p className="text-sm text-text-mute mb-4">
-              {t('documentUpload.misc.fileTypes')}
+              {t('documentUpload.misc.fileTypes', { size: documentMaxMb(publicSettings) })}
             </p>
             <label htmlFor="document-upload-file" className="sr-only">
               {t('documentUpload.misc.selectFile')}
@@ -188,7 +188,7 @@ export default function DocumentUpload({ vin, onSuccess, onClose }: DocumentUplo
               id="document-upload-file"
               ref={fileInputRef}
               type="file"
-              accept=".pdf,.doc,.docx,.txt,.jpg,.jpeg,.png,.webp,.xls,.xlsx,.csv"
+              accept=".pdf,.doc,.docx,.xls,.xlsx,.txt,.csv,.jpg,.jpeg,.png"
               onChange={handleFileInput}
               className="hidden"
             />

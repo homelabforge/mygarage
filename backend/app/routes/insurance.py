@@ -231,7 +231,11 @@ async def _read_upload(file: UploadFile) -> bytes:
     )
     if extension not in _ALLOWED_EXTENSIONS:
         raise HTTPException(
-            status_code=400, detail=f"File must be PDF or image (jpg, png). Got: {extension}"
+            status_code=400,
+            detail=(
+                f"Invalid file type. Allowed: {', '.join(sorted(_ALLOWED_EXTENSIONS))}. "
+                f"Got: {extension or 'no extension'}"
+            ),
         )
     # Bounded while reading (B9): one byte past the limit says it is too
     # large, and the rest is never read into memory.

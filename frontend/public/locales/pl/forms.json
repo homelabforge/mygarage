@@ -78,7 +78,7 @@
     "receiptDraftEmpty": "Wersja robocza nie zawiera żadnych użytecznych pól.",
     "receiptAttachments": "Paragon",
     "attachReceipt": "Dołącz {{name}} do tego tankowania przy zapisie",
-    "receiptNotAttachable": "Nie można dołączyć {{name}} do tankowania: załączniki muszą być plikami PDF, JPEG, PNG lub GIF.",
+    "receiptNotAttachable": "Nie można dołączyć {{name}} do tankowania: załączniki muszą być plikami PDF, JPG, JPEG, PNG lub GIF.",
     "receiptAttachFailed": "Tankowanie zostało zapisane, ale nie udało się dołączyć {{name}}: {{message}}",
     "fuelTypeUsed": "Użyte paliwo (to tankowanie)",
     "fuelTypeUsedHint": "Dostępne, ponieważ ten pojazd może korzystać z drugiego rodzaju paliwa.",
@@ -847,7 +847,7 @@
     "reminderIntervalRequired": "Pozycja {{number}}: podaj interwał przypomnienia",
     "reminderDistanceOrHours": "Pozycja {{number}}: użyj interwału przebiegu albo motogodzin, nie obu naraz",
     "readInvoice": "Odczytaj fakturę",
-    "readInvoiceHint": "Uzupełnij tę wizytę danymi z faktury, zlecenia lub kosztorysu od warsztatu (PDF lub zdjęcie). Nic nie zostanie zapisane, dopóki nie zapiszesz wizyty.",
+    "readInvoiceHint": "Uzupełnij tę wizytę danymi z faktury, zlecenia lub kosztorysu od warsztatu (PDF, JPG, JPEG, PNG, WEBP, HEIC lub HEIF). Nic nie zostanie zapisane, dopóki nie zapiszesz wizyty.",
     "readingInvoice": "Odczytywanie faktury… przy długiej może to potrwać ponad minutę.",
     "invoiceRead": "Odczytano {{count}} pozycji z {{source}}. Sprawdź je przed zapisaniem.",
     "invoiceRead_one": "Odczytano {{count}} pozycję z {{source}}. Sprawdź ją przed zapisaniem.",
@@ -874,7 +874,7 @@
     "invoiceReplace": "Zastąp",
     "invoiceConsentBody": "Odczyt faktury oznacza wysłanie jej lub odczytanego z niej tekstu do poniższej usługi AI, która znajduje się poza Twoją siecią.",
     "invoiceAdd": "Dodaj",
-    "invoiceNotAttachable": "Nie można załączyć pliku {{name}} do wizyty: załączniki muszą być plikami PDF, JPEG, PNG lub GIF."
+    "invoiceNotAttachable": "Nie można załączyć pliku {{name}} do wizyty: załączniki muszą być plikami PDF, JPG, JPEG, PNG lub GIF."
   },
   "spotRental": {
     "address": "Adres",

@@ -129,6 +129,18 @@ describe('DocumentUpload — centered upload modal: guard + upload', () => {
   })
 })
 
+// The server's documents list has no WEBP, so offering it only led to a refusal after the upload.
+describe('DocumentUpload: the types it takes', () => {
+  it('neither offers nor accepts WEBP', async () => {
+    const user = userEvent.setup({ applyAccept: false })
+    render(<DocumentUpload vin="V1" onSuccess={vi.fn()} onClose={vi.fn()} />)
+    expect(fileInput().accept).not.toContain('webp')
+    await user.upload(fileInput(), new File(['x'], 'scan.webp', { type: 'image/webp' }))
+    expect(screen.getByText('documentUpload.misc.invalidFileType')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'documentUpload.uploadBtn' })).toBeDisabled()
+  })
+})
+
 // B5-7: the cap is the server's documents limit, served with the public settings.
 describe('DocumentUpload: the size cap (B5-7)', () => {
   it('refuses a file over the served documents limit', async () => {

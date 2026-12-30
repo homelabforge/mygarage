@@ -5,9 +5,7 @@
 import type { TFunction } from 'i18next'
 import api from '../services/api'
 import { formatAtPrecision } from './numberFormat'
-
-/** The server's default cap. A changed MYGARAGE_MAX_UPLOAD_SIZE_MB still answers 413 after save. */
-export const ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024
+import { megabytes } from './uploadLimits'
 
 // The server's allowed extensions, each with the type a browser gives it.
 const MIME_BY_EXTENSION: ReadonlyMap<string, string> = new Map([
@@ -44,11 +42,15 @@ function extensionOf(name: string): string {
 /**
  * Why the attachment upload would refuse this file, or null when it'd take it.
  * The name AND the type have to pass; an empty type is fine, it's re-typed from
- * the name before it goes. What's inside is still the server's call.
+ * the name before it goes. What's inside is still the server's call, and so is
+ * the size when `maxBytes` (`uploadMaxBytes`) is null.
  */
-export function attachmentProblem(file: File, t: TFunction): string | null {
-  if (file.size > ATTACHMENT_MAX_BYTES) {
-    return t('vehicles:serviceVisitAttachmentUpload.errorTooLarge', { size: formatAtPrecision(file.size / 1024 / 1024, 2) })
+export function attachmentProblem(file: File, t: TFunction, maxBytes: number | null): string | null {
+  if (maxBytes !== null && file.size > maxBytes) {
+    return t('vehicles:serviceVisitAttachmentUpload.errorTooLarge', {
+      limit: megabytes(maxBytes),
+      size: formatAtPrecision(file.size / 1024 / 1024, 2),
+    })
   }
   const typeOk = file.type === '' || ALLOWED_TYPES.has(file.type)
   if (!MIME_BY_EXTENSION.has(extensionOf(file.name)) || !typeOk) {

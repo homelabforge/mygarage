@@ -48532,7 +48532,7 @@
     },
     "/api/settings/public": {
       "get": {
-        "description": "The settings every client reads at start-up. Anyone may call it, signed in or not.\n\nNo login and no role check: the app reads it before it knows whether\nthere's a user, and non-admins read it after, since `GET /settings` is\nadmin-only. So it answers only the allowlisted rows that exist (auth_mode,\napp_name, theme, the feature switches, the unit and country defaults),\nnever a secret, plus two read-only computed entries:\n`effective_timezone`, the household zone in effect, and\n`document_upload_max_bytes`, the document upload cap.",
+        "description": "The settings every client reads at start-up. Anyone may call it, signed in or not.\n\nNo login and no role check: the app reads it before it knows whether\nthere's a user, and non-admins read it after, since `GET /settings` is\nadmin-only. So it answers only the allowlisted rows that exist (auth_mode,\napp_name, theme, the feature switches, the unit and country defaults),\nnever a secret, plus three read-only computed entries:\n`effective_timezone`, the household zone in effect,\n`document_upload_max_bytes`, the document upload cap, and\n`upload_max_bytes`, the photo and attachment upload cap.",
         "operationId": "get_public_settings_api_settings_public_get",
         "responses": {
           "200": {

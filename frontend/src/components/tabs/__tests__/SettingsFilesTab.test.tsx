@@ -134,6 +134,13 @@ describe('SettingsFilesTab: the upload limits', () => {
     expect(screen.queryByText(/\/app\/data/)).not.toBeInTheDocument()
   })
 
+  it('gives the sticker formats the documents limit in force', async () => {
+    serve([], { ...LIMITS, documents: { ...LIMITS.documents, max_size_bytes: 40 * 1024 * 1024 } })
+    renderTab()
+
+    expect(await screen.findByText(/filesTab\.supportedFormatsValue\|40$/)).toBeInTheDocument()
+  })
+
   it('says the limits failed to load instead of showing numbers that may be wrong', async () => {
     serve([], new Error('down'))
     renderTab()
@@ -142,6 +149,7 @@ describe('SettingsFilesTab: the upload limits', () => {
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
     expect(screen.queryByText(/files\.sizeMb/)).not.toBeInTheDocument()
     expect(screen.queryByText(/\/data/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/supportedFormatsValue/)).not.toBeInTheDocument()
     // The sticker switches still load and work.
     expect(screen.getByRole('checkbox', { name: 'files.enableWindowSticker' })).toBeInTheDocument()
   })

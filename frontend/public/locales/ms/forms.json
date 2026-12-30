@@ -78,7 +78,7 @@
     "receiptDraftEmpty": "Draf tidak mengandungi medan yang boleh digunakan.",
     "receiptAttachments": "Resit",
     "attachReceipt": "Lampirkan {{name}} pada pengisian ini semasa menyimpan",
-    "receiptNotAttachable": "{{name}} tidak boleh dilampirkan pada pengisian: lampiran mestilah fail PDF, JPEG, PNG atau GIF.",
+    "receiptNotAttachable": "{{name}} tidak boleh dilampirkan pada pengisian: lampiran mestilah fail PDF, JPG, JPEG, PNG atau GIF.",
     "receiptAttachFailed": "Pengisian telah disimpan, tetapi gagal melampirkan {{name}}: {{message}}",
     "fuelTypeUsed": "Bahan api digunakan (pengisian ini)",
     "fuelTypeUsedHint": "Tersedia kerana kenderaan ini menyokong bahan api sekunder.",
@@ -847,7 +847,7 @@
     "reminderIntervalRequired": "Item baris {{number}}: masukkan selang peringatan",
     "reminderDistanceOrHours": "Item baris {{number}}: gunakan selang jarak atau jam enjin, bukan kedua-duanya",
     "readInvoice": "Baca invois",
-    "readInvoiceHint": "Isi lawatan ini daripada invois, kad kerja atau sebut harga bengkel (PDF atau foto). Tiada apa-apa disimpan sehingga anda menyimpan lawatan.",
+    "readInvoiceHint": "Isi lawatan ini daripada invois, kad kerja atau sebut harga bengkel (PDF, JPG, JPEG, PNG, WEBP, HEIC atau HEIF). Tiada apa-apa disimpan sehingga anda menyimpan lawatan.",
     "readingInvoice": "Membaca invois… invois yang panjang boleh mengambil masa lebih daripada seminit.",
     "invoiceRead": "{{count}} item baris dibaca daripada {{source}}. Semak item tersebut sebelum menyimpan.",
     "invoiceRead_other": "{{count}} item baris dibaca daripada {{source}}. Semak item tersebut sebelum menyimpan.",
@@ -868,7 +868,7 @@
     "invoiceReplace": "Gantikan",
     "invoiceConsentBody": "Membaca invois bermaksud menghantarnya, atau teks yang dibaca daripadanya, ke perkhidmatan AI di bawah, yang berada di luar rangkaian anda.",
     "invoiceAdd": "Tambahkan",
-    "invoiceNotAttachable": "{{name}} tidak boleh dilampirkan pada lawatan: lampiran hanya menerima fail PDF, JPEG, PNG atau GIF."
+    "invoiceNotAttachable": "{{name}} tidak boleh dilampirkan pada lawatan: lampiran hanya menerima fail PDF, JPG, JPEG, PNG atau GIF."
   },
   "spotRental": {
     "address": "Alamat",

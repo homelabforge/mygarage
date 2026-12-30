@@ -78,7 +78,7 @@
     "receiptDraftEmpty": "La bozza non ha restituito campi utilizzabili.",
     "receiptAttachments": "Scontrino",
     "attachReceipt": "Allega {{name}} a questo rifornimento al salvataggio",
-    "receiptNotAttachable": "Impossibile allegare {{name}} al rifornimento: gli allegati devono essere file PDF, JPEG, PNG o GIF.",
+    "receiptNotAttachable": "Impossibile allegare {{name}} al rifornimento: gli allegati devono essere file PDF, JPG, JPEG, PNG o GIF.",
     "receiptAttachFailed": "Il rifornimento è stato salvato, ma non è stato possibile allegare {{name}}: {{message}}",
     "fuelTypeUsed": "Carburante utilizzato (questo rifornimento)",
     "fuelTypeUsedHint": "Disponibile perché questo veicolo dispone di doppia alimentazione.",
@@ -847,7 +847,7 @@
     "reminderIntervalRequired": "Voce {{number}}: inserisci un intervallo per il promemoria",
     "reminderDistanceOrHours": "Voce {{number}}: usa un intervallo per distanza o per ore motore, non entrambi",
     "readInvoice": "Leggi fattura",
-    "readInvoiceHint": "Compila questa visita con i dati di una fattura, una scheda lavori o un preventivo dell'officina (PDF o foto). Nulla viene salvato finché non salvi la visita.",
+    "readInvoiceHint": "Compila questa visita con i dati di una fattura, una scheda lavori o un preventivo dell'officina (PDF, JPG, JPEG, PNG, WEBP, HEIC o HEIF). Nulla viene salvato finché non salvi la visita.",
     "readingInvoice": "Lettura della fattura in corso… se è lunga può richiedere più di un minuto.",
     "invoiceRead": "{{count}} voci lette {{source}}. Controllale prima di salvare.",
     "invoiceRead_one": "{{count}} voce letta {{source}}. Controllala prima di salvare.",
@@ -872,7 +872,7 @@
     "invoiceReplace": "Sostituisci",
     "invoiceConsentBody": "Leggere una fattura significa inviarla, o inviarne il testo estratto, al servizio IA indicato qui sotto, che si trova fuori dalla tua rete.",
     "invoiceAdd": "Aggiungi",
-    "invoiceNotAttachable": "{{name}} non può essere allegato alla visita: gli allegati accettano file PDF, JPEG, PNG o GIF."
+    "invoiceNotAttachable": "{{name}} non può essere allegato alla visita: gli allegati accettano file PDF, JPG, JPEG, PNG o GIF."
   },
   "spotRental": {
     "address": "Indirizzo",

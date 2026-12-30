@@ -22,6 +22,8 @@ import type { VINDecodeResponse } from '../types/vin'
 import type { VehicleCreate } from '../types/vehicle'
 import { FUEL_TYPE_VALUES, FUEL_TYPE_LABELS, type FuelType } from '../constants/fuel'
 import { getActionErrorMessage, isReadTimedOut } from '../utils/httpErrorHandler'
+import { megabytes, uploadMaxBytes, uploadMaxMb } from '../utils/uploadLimits'
+import { usePublicSettings } from '@/hooks/queries/usePublicSettings'
 import { readNumber } from '../utils/decimalSafe'
 import vehicleService from '../services/vehicleService'
 import { makeVehicleEditSchema, vehicleTypeOptions, defaultUsageUnitForType, type VehicleEditFormData } from '../schemas/vehicle'
@@ -77,9 +79,6 @@ interface VehicleWizardProps {
   onClose: () => void
   onSuccess?: (vin: string) => void
 }
-
-/** The server's photo limit (`max_upload_size_mb`), the same one PhotoUpload checks. */
-const MAX_PHOTO_BYTES = 10 * 1024 * 1024
 
 export default function VehicleWizard({ onClose, onSuccess }: VehicleWizardProps) {
   const { t } = useTranslation('vehicles')
@@ -141,6 +140,7 @@ export default function VehicleWizard({ onClose, onSuccess }: VehicleWizardProps
   const noVin = identifyMode === 'no_vin'
   const [photoFiles, setPhotoFiles] = useState<File[]>([])
   const [photoError, setPhotoError] = useState<string | null>(null)
+  const publicSettings = usePublicSettings()
   // A registration certificate read on step 1 (#211): its file is filed on
   // the vehicle after creation, its taxes are offered on the review step,
   // and the fields the form does not edit ride along in the create payload.
@@ -281,14 +281,16 @@ export default function VehicleWizard({ onClose, onSuccess }: VehicleWizardProps
   const handlePhotoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files) {
       const picked = Array.from(e.target.files)
-      const tooLarge = picked.filter((file) => file.size > MAX_PHOTO_BYTES)
+      // The server's photo limit; unknown means the server checks alone.
+      const maxBytes = uploadMaxBytes(publicSettings)
+      const tooLarge = maxBytes === null ? [] : picked.filter((file) => file.size > maxBytes)
       // Said here, before the vehicle is created, not after the upload fails.
       setPhotoError(
-        tooLarge.length > 0
-          ? `${tooLarge.map((file) => file.name).join(', ')}: ${t('photoUpload.errorTooLarge')}`
+        maxBytes !== null && tooLarge.length > 0
+          ? `${tooLarge.map((file) => file.name).join(', ')}: ${t('photoUpload.errorTooLarge', { size: megabytes(maxBytes) })}`
           : null,
       )
-      setPhotoFiles(picked.filter((file) => file.size <= MAX_PHOTO_BYTES))
+      setPhotoFiles(picked.filter((file) => !tooLarge.includes(file)))
     }
   }
 
@@ -967,7 +969,7 @@ export default function VehicleWizard({ onClose, onSuccess }: VehicleWizardProps
                 className="w-full bg-surface border border-border rounded-control px-4 py-2 text-text focus:outline-none focus:border-(--accent-solid) file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-(--accent-solid) file:text-(--accent-on-solid) file:cursor-pointer"
               />
               <p className="text-sm text-text-mute mt-2">
-                {t('wizard.misc.photoUploadHelp')}
+                {t('wizard.misc.photoUploadHelp', { size: uploadMaxMb(publicSettings) })}
               </p>
               {photoError && (
                 <p role="alert" className="text-sm text-danger mt-2">

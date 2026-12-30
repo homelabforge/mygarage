@@ -4,6 +4,8 @@ import { Upload, X } from 'lucide-react'
 import api from '../services/api'
 import { actionErrorMessage } from '../utils/httpErrorHandler'
 import { applyControlledFieldErrors } from '../utils/apiFormErrors'
+import { megabytes, uploadMaxBytes, uploadMaxMb } from '../utils/uploadLimits'
+import { usePublicSettings } from '@/hooks/queries/usePublicSettings'
 import { Button, Dialog, IconButton, Field, Input, Checkbox } from './ui'
 
 interface PhotoUploadProps {
@@ -14,6 +16,7 @@ interface PhotoUploadProps {
 
 export default function PhotoUpload({ vin, onSuccess, onClose }: PhotoUploadProps): ReactElement {
   const { t } = useTranslation('vehicles')
+  const publicSettings = usePublicSettings()
   const [uploading, setUploading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
@@ -58,9 +61,10 @@ export default function PhotoUpload({ vin, onSuccess, onClose }: PhotoUploadProp
       return
     }
 
-    // Validate file size (10MB)
-    if (selectedFile.size > 10 * 1024 * 1024) {
-      setError(t('photoUpload.errorTooLarge'))
+    // The server's photo limit; unknown means the server checks alone.
+    const maxBytes = uploadMaxBytes(publicSettings)
+    if (maxBytes !== null && selectedFile.size > maxBytes) {
+      setError(t('photoUpload.errorTooLarge', { size: megabytes(maxBytes) }))
       return
     }
 
@@ -160,7 +164,7 @@ export default function PhotoUpload({ vin, onSuccess, onClose }: PhotoUploadProp
               {t('photoUpload.dragDrop')}
             </p>
             <p className="text-sm text-text-mute mb-4">
-              {t('photoUpload.fileTypesHint')}
+              {t('photoUpload.fileTypesHint', { size: uploadMaxMb(publicSettings) })}
             </p>
             <label htmlFor="photo-upload-file" className="sr-only">
               {t('photoUpload.selectFile')}

@@ -888,7 +888,7 @@
   "filesTab": {
     "aboutWindowStickersBody": "Etiquetas do vidro (etiquetas Monroney) são etiquetas exigidas por lei federal em veículos novos, com o MSRP, o consumo de combustível, os equipamentos de série e os opcionais. Envie a etiqueta do vidro do seu veículo para preencher automaticamente os dados de preço e especificações.",
     "supportedFormatsLabel": "Formatos compatíveis:",
-    "supportedFormatsValue": "PDF, JPG, PNG (até 10MB)",
+    "supportedFormatsValue": "PDF, JPG, JPEG, PNG (até {{size}}MB)",
     "noteLabel": "Observação:",
     "windowStickerVehicleNote": "Etiquetas do vidro estão disponíveis apenas para carros de passeio e caminhonetes, não para motorhomes, reboques ou trailers quinta roda."
   },

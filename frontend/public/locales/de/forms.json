@@ -78,7 +78,7 @@
     "receiptDraftEmpty": "Der Entwurf enthielt keine nutzbaren Felder.",
     "receiptAttachments": "Beleg",
     "attachReceipt": "{{name}} beim Speichern an diese Betankung anhängen",
-    "receiptNotAttachable": "{{name}} kann nicht an die Betankung angehängt werden: Anhänge müssen PDF-, JPEG-, PNG- oder GIF-Dateien sein.",
+    "receiptNotAttachable": "{{name}} kann nicht an die Betankung angehängt werden: Anhänge müssen PDF-, JPG-, JPEG-, PNG- oder GIF-Dateien sein.",
     "receiptAttachFailed": "Die Betankung wurde gespeichert, aber das Anhängen von {{name}} ist fehlgeschlagen: {{message}}",
     "fuelTypeUsed": "Verwendeter Kraftstoff (diese Betankung)",
     "fuelTypeUsedHint": "Verfügbar, da dieses Fahrzeug über eine sekundäre Kraftstoffoption verfügt.",
@@ -847,7 +847,7 @@
     "reminderIntervalRequired": "Position {{number}}: Gib ein Erinnerungsintervall ein",
     "reminderDistanceOrHours": "Position {{number}}: Verwende ein Strecken- oder ein Motorbetriebsstunden-Intervall, nicht beides",
     "readInvoice": "Rechnung auslesen",
-    "readInvoiceHint": "Fülle die Felder dieses Besuchs anhand einer Werkstattrechnung, eines Arbeitsauftrags oder eines Kostenvoranschlags (PDF oder Foto) aus. Gespeichert wird erst, wenn du den Besuch speicherst.",
+    "readInvoiceHint": "Fülle die Felder dieses Besuchs anhand einer Werkstattrechnung, eines Arbeitsauftrags oder eines Kostenvoranschlags (PDF, JPG, JPEG, PNG, WEBP, HEIC oder HEIF) aus. Gespeichert wird erst, wenn du den Besuch speicherst.",
     "readingInvoice": "Rechnung wird ausgelesen… Eine lange Rechnung kann über eine Minute dauern.",
     "invoiceRead": "{{count}} Posten aus {{source}} gelesen. Prüfe sie vor dem Speichern.",
     "invoiceRead_one": "{{count}} Posten aus {{source}} gelesen. Prüfe ihn vor dem Speichern.",
@@ -870,7 +870,7 @@
     "invoiceReplace": "Ersetzen",
     "invoiceConsentBody": "Zum Auslesen wird die Rechnung oder der daraus gelesene Text an den unten genannten KI-Dienst gesendet, der sich außerhalb deines Netzwerks befindet.",
     "invoiceAdd": "Hinzufügen",
-    "invoiceNotAttachable": "{{name}} kann nicht an den Besuch angehängt werden: Anhänge müssen PDF-, JPEG-, PNG- oder GIF-Dateien sein."
+    "invoiceNotAttachable": "{{name}} kann nicht an den Besuch angehängt werden: Anhänge müssen PDF-, JPG-, JPEG-, PNG- oder GIF-Dateien sein."
   },
   "spotRental": {
     "address": "Adresse",

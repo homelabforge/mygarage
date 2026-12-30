@@ -4301,9 +4301,10 @@ export interface paths {
          *     there's a user, and non-admins read it after, since `GET /settings` is
          *     admin-only. So it answers only the allowlisted rows that exist (auth_mode,
          *     app_name, theme, the feature switches, the unit and country defaults),
-         *     never a secret, plus two read-only computed entries:
-         *     `effective_timezone`, the household zone in effect, and
-         *     `document_upload_max_bytes`, the document upload cap.
+         *     never a secret, plus three read-only computed entries:
+         *     `effective_timezone`, the household zone in effect,
+         *     `document_upload_max_bytes`, the document upload cap, and
+         *     `upload_max_bytes`, the photo and attachment upload cap.
          */
         get: operations["get_public_settings_api_settings_public_get"];
         put?: never;

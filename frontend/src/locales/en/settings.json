@@ -889,7 +889,7 @@
   "filesTab": {
     "aboutWindowStickersBody": "Window stickers (Monroney labels) are federally mandated labels on new vehicles showing MSRP, fuel economy, standard equipment, and optional features. Upload your vehicle's window sticker to automatically populate pricing and specification data.",
     "supportedFormatsLabel": "Supported formats:",
-    "supportedFormatsValue": "PDF, JPG, PNG (up to 10MB)",
+    "supportedFormatsValue": "PDF, JPG, JPEG, PNG (up to {{size}}MB)",
     "noteLabel": "Note:",
     "windowStickerVehicleNote": "Window stickers are only available for passenger cars and trucks, not RVs, trailers, or fifth wheels."
   },

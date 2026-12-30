@@ -15,6 +15,7 @@ const mutationStub = () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: 
 const addPurchaseMock = vi.fn()
 const addAdjustmentMock = vi.fn()
 const deleteAdjustmentMock = vi.fn()
+const uploadReceiptMock = vi.fn()
 
 vi.mock('../../hooks/queries/useSupplies', () => ({
   useSupplyHistory: () => useSupplyHistoryMock(),
@@ -22,7 +23,7 @@ vi.mock('../../hooks/queries/useSupplies', () => ({
   useDeletePurchase: () => mutationStub(),
   useAddAdjustment: () => ({ ...mutationStub(), mutateAsync: addAdjustmentMock }),
   useDeleteAdjustment: () => ({ ...mutationStub(), mutate: deleteAdjustmentMock }),
-  useUploadReceipt: () => mutationStub(),
+  useUploadReceipt: () => ({ ...mutationStub(), mutate: uploadReceiptMock, mutateAsync: uploadReceiptMock }),
   useDeleteReceipt: () => mutationStub(),
 }))
 
@@ -42,6 +43,12 @@ vi.mock('../../hooks/useUnitPreference', () => {
 const currencyMock = vi.hoisted(() => ({ code: 'USD' }))
 vi.mock('../../contexts/AuthContext', () => ({
   useAuth: () => ({ user: { currency_code: currencyMock.code } }),
+}))
+
+const publicSettings = vi.hoisted(() => ({ values: {} as Record<string, string> }))
+vi.mock('../../hooks/queries/usePublicSettings', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../hooks/queries/usePublicSettings')>()),
+  usePublicSettings: () => publicSettings.values,
 }))
 
 import SupplyHistoryModal from '../SupplyHistoryModal'
@@ -111,6 +118,8 @@ beforeEach(() => {
   vi.clearAllMocks()
   currencyMock.code = 'USD'
   unitMock.system = 'metric'
+  publicSettings.values = { upload_max_bytes: String(10 * 1024 * 1024) }
+  uploadReceiptMock.mockResolvedValue({})
   useSupplyHistoryMock.mockReturnValue({
     data: { supply_id: 1, on_hand: '3.500', avg_unit_cost: '5.25', entries: mockEntries },
     isLoading: false,
@@ -647,6 +656,56 @@ describe('SupplyHistoryModal: counted supplies take whole numbers', () => {
 // form under test.
 const logForm = (heading: string): HTMLFormElement =>
   screen.getByRole('heading', { name: heading }).closest('form') as HTMLFormElement
+
+describe('SupplyHistoryModal: the receipt', () => {
+  const purchaseForm = (): HTMLFormElement => logForm('supplies.history.logPurchase')
+  const receiptInput = (): HTMLInputElement => purchaseForm().querySelector<HTMLInputElement>('input[type="file"]')!
+  const openFilled = (onClose = vi.fn()): void => {
+    render(<SupplyHistoryModal supply={mockSupply} onClose={onClose} initialForm="purchase" />)
+    fireEvent.change(document.getElementById('purchase-quantity')!, { target: { value: '2' } })
+  }
+  const pdf = (name = 'receipt.pdf'): File => new File(['%PDF-1.4'], name, { type: 'application/pdf' })
+
+  it('a receipt that fails to upload is a toast with its reason, and the logged purchase is not a failure', async () => {
+    const toastError = vi.spyOn(toast, 'error')
+    const toastSuccess = vi.spyOn(toast, 'success')
+    uploadReceiptMock.mockRejectedValueOnce({
+      isAxiosError: true,
+      message: 'Request failed with status code 413',
+      response: { status: 413, data: { detail: 'File size exceeds maximum of 10.0MB' } },
+    })
+    openFilled()
+    fireEvent.change(receiptInput(), { target: { files: [pdf()] } })
+    fireEvent.submit(purchaseForm())
+
+    await waitFor(() => expect(toastSuccess).toHaveBeenCalledWith('supplies.history.purchaseLogged'))
+    expect(toastError).toHaveBeenCalledWith('File size exceeds maximum of 10.0MB', { description: 'receipt.pdf' })
+    expect(addPurchaseMock).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText(/^Failed to supplies\.history\.logPurchaseAction/)).toBeNull()
+  })
+
+  it('refuses a receipt over the limit when it is picked, and does not send it', async () => {
+    openFilled()
+    const big = pdf('big.pdf')
+    Object.defineProperty(big, 'size', { value: 10 * 1024 * 1024 + 1 })
+    fireEvent.change(receiptInput(), { target: { files: [big] } })
+    expect(within(purchaseForm()).getByRole('alert')).toHaveTextContent('vehicles:serviceVisitAttachmentUpload.errorTooLarge')
+
+    fireEvent.submit(purchaseForm())
+    await waitFor(() => expect(addPurchaseMock).toHaveBeenCalledTimes(1))
+    expect(uploadReceiptMock).not.toHaveBeenCalled()
+  })
+
+  it('refuses a type the server does not take on a logged purchase, with a toast', () => {
+    const toastError = vi.spyOn(toast, 'error')
+    render(<SupplyHistoryModal supply={mockSupply} onClose={vi.fn()} />)
+    fireEvent.change(document.getElementById('receipt-upload-10')!, {
+      target: { files: [new File(['x'], 'IMG_1.HEIC', { type: 'image/heic' })] },
+    })
+    expect(toastError).toHaveBeenCalledWith('vehicles:serviceVisitAttachmentUpload.errorInvalidType', { description: 'IMG_1.HEIC' })
+    expect(screen.queryByRole('button', { name: 'supplies.history.uploadReceipt' })).toBeNull()
+  })
+})
 
 describe('SupplyHistoryModal: a rejected purchase', () => {
   const purchaseForm = (): HTMLFormElement => logForm('supplies.history.logPurchase')

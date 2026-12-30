@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { useState, type ReactElement } from 'react'
 import { render, screen, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -9,6 +9,13 @@ import type { PendingFile } from '../../utils/attachmentFile'
 // The picker only takes what the attachment upload takes.
 
 const MB = 1024 * 1024
+
+const publicSettings = vi.hoisted(() => ({ values: {} as Record<string, string> }))
+vi.mock('../../hooks/queries/usePublicSettings', () => ({ usePublicSettings: () => publicSettings.values }))
+
+beforeEach(() => {
+  publicSettings.values = { upload_max_bytes: String(10 * MB) }
+})
 
 /** Holds the list the way a form does, and hands each change to the spy too. */
 function Harness({ initial = [], onChange }: { initial?: PendingFile[]; onChange: (next: PendingFile[]) => void }): ReactElement {
@@ -63,6 +70,25 @@ describe('PendingAttachments', () => {
     await pick(sized('scan.pdf', 'application/pdf', 10 * MB))
     expect(onChange).toHaveBeenCalledTimes(1)
     expect(screen.queryByText('vehicles:serviceVisitAttachmentUpload.errorTooLarge')).toBeNull()
+  })
+
+  it('goes by the limit the server serves, and leaves the size to it when unknown', async () => {
+    publicSettings.values = { upload_max_bytes: String(20 * MB) }
+    const onChange = vi.fn()
+    const { unmount } = render(<Harness onChange={onChange} />)
+    await pick(sized('scan.pdf', 'application/pdf', 15 * MB))
+    expect(onChange).toHaveBeenCalledTimes(1)
+    unmount()
+
+    publicSettings.values = {}
+    render(<Harness onChange={onChange} />)
+    await pick(sized('scan.pdf', 'application/pdf', 25 * MB))
+    expect(onChange).toHaveBeenCalledTimes(2)
+  })
+
+  it('names the types and size it takes before a pick', () => {
+    render(<Harness onChange={vi.fn()} />)
+    expect(screen.getByText('vehicles:serviceVisitAttachmentUpload.supportedFormats')).toBeInTheDocument()
   })
 
   it('refuses a .pdf named file whose type is image/heic', async () => {

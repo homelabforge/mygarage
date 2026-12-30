@@ -241,6 +241,8 @@ export default function InsurancePDFUpload({ onDataExtracted, onClose }: Insuran
             <p className="text-text mb-2">
               {file ? file.name : t('insurancePdfUpload.dragDropAny')}
             </p>
+            {/* The certificate import takes the same files, up to the same size. */}
+            <p className="text-sm text-text-mute mb-2">{t('registrationImport.fileTypes')}</p>
             <p className="text-sm text-text-mute mb-4">{t('insurancePdfUpload.or')}</p>
             {/* B3/M6/G4(b): the Choose-File affordance is a real focusable <Button> that clicks
                 the hidden input's ref, restoring KEYBOARD operability (Tab to the button,

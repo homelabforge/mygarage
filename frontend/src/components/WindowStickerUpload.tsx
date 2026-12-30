@@ -20,7 +20,7 @@ import { formatStickerValue } from '../utils/formatUtils'
 import { useUnitFormat } from '../hooks/useUnitFormat'
 import { usePublicSettings } from '../hooks/queries/usePublicSettings'
 import { isSettingOn } from '../utils/settingSwitch'
-import { documentMaxBytes, megabytes } from '../utils/uploadLimits'
+import { documentMaxBytes, documentMaxMb, megabytes } from '../utils/uploadLimits'
 import { formatAtPrecision, seedUnitField, unitFieldUnchanged, type UnitFieldOrigin } from '../utils/unitFormat'
 import { num } from '../utils/wireNumber'
 import type { components } from '../types/api.generated'
@@ -522,7 +522,7 @@ function WindowStickerUpload({
                 {t('windowSticker.misc.dragDropPrompt')}
               </p>
               <p className="text-sm text-garage-text-muted mb-4">
-                {t('windowSticker.fileTypes')}
+                {t('windowSticker.fileTypes', { size: documentMaxMb(publicSettings) })}
               </p>
               <input
                 ref={fileInputRef}

@@ -26,6 +26,7 @@ import { getActionErrorMessage } from '../utils/httpErrorHandler'
 import { useCurrencyPreference } from '../hooks/useCurrencyPreference'
 import { usePublicSettings } from '../hooks/queries/usePublicSettings'
 import { isSettingOn } from '../utils/settingSwitch'
+import { documentMaxMb } from '../utils/uploadLimits'
 import { formatAtPrecision } from '@/utils/unitFormat'
 
 interface ExtractedData {
@@ -229,7 +230,7 @@ export default function WindowStickerTest() {
                         {t('windowSticker.dropOrClick')}
                       </p>
                       <p className="text-garage-text-muted text-sm">
-                        {t('windowSticker.fileTypes')}
+                        {t('windowSticker.fileTypes', { size: documentMaxMb(publicSettings) })}
                       </p>
                     </div>
                   )}

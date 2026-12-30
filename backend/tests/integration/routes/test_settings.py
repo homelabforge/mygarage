@@ -79,6 +79,8 @@ class TestSettingsRoutes:
                 # Computed from MYGARAGE_MAX_DOCUMENT_SIZE_MB, never stored: the
                 # upload forms check the cap the server enforces.
                 "document_upload_max_bytes",
+                # The same from MYGARAGE_MAX_UPLOAD_SIZE_MB, for photos and attachments.
+                "upload_max_bytes",
             }
 
     async def test_public_settings_serve_the_document_cap(self, client: AsyncClient):
@@ -89,12 +91,16 @@ class TestSettingsRoutes:
 
         served = {s["key"]: s["value"] for s in response.json()["settings"]}
         assert served["document_upload_max_bytes"] == str(app_settings.max_document_size_bytes)
+        assert served["upload_max_bytes"] == str(app_settings.max_upload_size_bytes)
 
-    async def test_the_document_cap_cannot_be_written(self, client: AsyncClient, auth_headers):
+    @pytest.mark.parametrize("key", ["document_upload_max_bytes", "upload_max_bytes"])
+    async def test_an_upload_cap_cannot_be_written(
+        self, client: AsyncClient, auth_headers, key: str
+    ):
         """Computed from the environment: a stored row would be ignored, so refuse it."""
         response = await client.post(
             "/api/settings/batch",
-            json={"settings": {"document_upload_max_bytes": "1"}},
+            json={"settings": {key: "1"}},
             headers=auth_headers,
         )
 
