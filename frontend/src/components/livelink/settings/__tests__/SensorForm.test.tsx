@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import type { PresetInfo } from '@/types/livelinkTopicMap'
 
@@ -52,6 +52,16 @@ const HEARD = [
   { topic: HEARD_TEMPERATURE, sample: '36' },
   { topic: HEARD_BATTERY, sample: '88' },
 ]
+/** A gateway with names of its own, so what's heard can't pass for a reference guess. */
+const GATEWAY_TEMPERATURE = 'mygarage/rv/propane/tank1/temp'
+const GATEWAY_BATTERY = 'mygarage/rv/propane/tank1/batt'
+const GATEWAY_HEARD = [
+  { topic: LEVEL, sample: '71' },
+  { topic: GATEWAY_TEMPERATURE, sample: '36' },
+  { topic: GATEWAY_BATTERY, sample: '88' },
+]
+/** The level with a typo in its folder, as pasted before it's corrected. */
+const TYPO = 'mygarage/rv/propane/tnak1/level_percent'
 
 /** What axios rejects with, as far as getActionErrorMessage reads it. */
 const httpError = (status: number, detail: string): Error =>
@@ -195,7 +205,7 @@ describe('SensorForm', () => {
 
     expect(applyPreset).not.toHaveBeenCalled()
     expect(add).toBeDisabled()
-    expect(screen.getByText('integrations.listeningForReadings')).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('integrations.listeningForReadings')
 
     finish(HEARD)
     await screen.findByDisplayValue(HEARD_TEMPERATURE)
@@ -249,7 +259,7 @@ describe('SensorForm', () => {
     expect(applyPreset).not.toHaveBeenCalled()
     expect(discoverTopics).toHaveBeenCalledWith('mygarage/rv/propane/tank1/#', 5)
     expect(add).toBeDisabled()
-    expect(screen.getByText('integrations.listeningForReadings')).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('integrations.listeningForReadings')
 
     finish(HEARD)
     await screen.findByDisplayValue(HEARD_TEMPERATURE)
@@ -262,6 +272,29 @@ describe('SensorForm', () => {
       })),
     )
     expect(discoverTopics).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps Add off while a newer listen runs, even once the older one answers', async () => {
+    let finishFirst: (v: unknown) => void = () => {}
+    let finishSecond: (v: unknown) => void = () => {}
+    discoverTopics
+      .mockReturnValueOnce(new Promise((resolve) => (finishFirst = resolve)))
+      .mockReturnValueOnce(new Promise((resolve) => (finishSecond = resolve)))
+    renderForm()
+    fireEvent.change(screen.getByLabelText('integrations.sensorName *'), { target: { value: 'Front tank' } })
+    const add = screen.getByRole('button', { name: 'integrations.addSensor' })
+    enterLevel(TYPO)
+    enterLevel()
+
+    await act(async () => finishFirst([]))
+
+    // The typo's answer is dropped, and so is its say over the gate.
+    expect(add).toBeDisabled()
+    expect(screen.getByRole('status')).toHaveTextContent('integrations.listeningForReadings')
+
+    await act(async () => finishSecond(GATEWAY_HEARD))
+    expect(add).toBeEnabled()
+    expect(screen.getByLabelText(TEMPERATURE)).toHaveValue(GATEWAY_TEMPERATURE)
   })
 
   it('listens again only when the level topic changed', async () => {
@@ -379,5 +412,153 @@ describe('SensorForm', () => {
 
     await waitFor(() => expect(applyPreset).toHaveBeenCalled())
     expect(applyPreset.mock.calls[0][1]).not.toHaveProperty('contents')
+  })
+})
+
+
+describe('SensorForm, when the server is already listening', () => {
+  // The server listens once at a time and 409s the rest. The form waits
+  // LISTEN_SECONDS plus a second, then asks again.
+  const BUSY_WAIT = 6_000
+  const busy = (): Error => httpError(409, 'A discovery run is already in progress')
+  /** Lets an answer or a refusal land. */
+  const settle = (): Promise<void> =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+  const waitOut = (): Promise<void> =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(BUSY_WAIT)
+      await vi.advanceTimersByTimeAsync(0)
+    })
+  const nameIt = (): void => {
+    fireEvent.change(screen.getByLabelText('integrations.sensorName *'), { target: { value: 'Front tank' } })
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('waits out a listen the server is still running, then saves what it really heard', async () => {
+    // Fable's repro: a typo'd level corrected inside the first listen's 5 s got
+    // a 409, which read as "heard nothing", so Add saved the reference guesses.
+    let finishTypo: (v: unknown) => void = () => {}
+    discoverTopics
+      .mockReturnValueOnce(new Promise((resolve) => (finishTypo = resolve)))
+      .mockRejectedValueOnce(busy())
+      .mockResolvedValueOnce(GATEWAY_HEARD)
+    renderForm()
+    nameIt()
+    const add = screen.getByRole('button', { name: 'integrations.addSensor' })
+
+    enterLevel(TYPO)
+    enterLevel()
+    await settle()
+    fireEvent.click(add)
+
+    expect(applyPreset).not.toHaveBeenCalled()
+    expect(add).toBeDisabled()
+    expect(screen.getByRole('status')).toHaveTextContent('integrations.listeningForReadings')
+
+    await act(async () => finishTypo([]))
+    expect(add).toBeDisabled()
+
+    await waitOut()
+
+    expect(discoverTopics).toHaveBeenCalledTimes(3)
+    expect(discoverTopics).toHaveBeenLastCalledWith('mygarage/rv/propane/tank1/#', 5)
+    expect(screen.getByLabelText(TEMPERATURE)).toHaveValue(GATEWAY_TEMPERATURE)
+    fireEvent.click(add)
+    expect(applyPreset).toHaveBeenCalledWith('mopeka', {
+      label: 'Front tank',
+      vin: null,
+      topics: { LEVEL_PCT: LEVEL, TEMP_C: GATEWAY_TEMPERATURE, SENSOR_BATT_PCT: GATEWAY_BATTERY },
+    })
+    await settle()
+  })
+
+  it('asks twice more at most, then guesses, and the next blur listens again', async () => {
+    discoverTopics.mockRejectedValue(busy())
+    renderForm()
+    nameIt()
+    const add = screen.getByRole('button', { name: 'integrations.addSensor' })
+
+    enterLevel()
+    await settle()
+    await waitOut()
+    expect(add).toBeDisabled()
+    await waitOut()
+
+    expect(discoverTopics).toHaveBeenCalledTimes(3)
+    expect(screen.getByLabelText(TEMPERATURE)).toHaveValue(HEARD_TEMPERATURE)
+    expect(add).toBeEnabled()
+    await waitOut()
+    expect(discoverTopics).toHaveBeenCalledTimes(3)
+
+    // It gave up, so the same level doesn't count as heard.
+    fireEvent.blur(screen.getByLabelText('integrations.levelTopic *'))
+    expect(discoverTopics).toHaveBeenCalledTimes(4)
+  })
+
+  it('drops a waiting retry once a newer listen has started', async () => {
+    discoverTopics.mockRejectedValueOnce(busy()).mockResolvedValueOnce(GATEWAY_HEARD)
+    renderForm()
+
+    enterLevel(TYPO)
+    await settle()
+    enterLevel()
+    await settle()
+    expect(screen.getByLabelText(TEMPERATURE)).toHaveValue(GATEWAY_TEMPERATURE)
+
+    await waitOut()
+
+    // The typo's retry never asked, so it can't take the server's one listen.
+    expect(discoverTopics).toHaveBeenCalledTimes(2)
+    expect(screen.getByLabelText(TEMPERATURE)).toHaveValue(GATEWAY_TEMPERATURE)
+  })
+
+  it('drops a waiting retry when the form closes', async () => {
+    discoverTopics.mockRejectedValueOnce(busy())
+    const { unmount } = render(<SensorForm preset={PRESET} vehicles={[]} onCreated={vi.fn()} />)
+
+    enterLevel()
+    await settle()
+    unmount()
+    await waitOut()
+
+    expect(discoverTopics).toHaveBeenCalledTimes(1)
+  })
+
+  it("doesn't retry a broker that's down, and Add listens once more before it saves the guesses", async () => {
+    discoverTopics.mockRejectedValue(new Error('no broker'))
+    renderForm()
+    nameIt()
+    const add = screen.getByRole('button', { name: 'integrations.addSensor' })
+
+    enterLevel()
+    await settle()
+
+    // Guessed straight away: only a 409 is worth waiting out.
+    expect(screen.getByLabelText(TEMPERATURE)).toHaveValue(HEARD_TEMPERATURE)
+    expect(add).toBeEnabled()
+
+    // A guess isn't something heard, so Add listens first.
+    fireEvent.click(add)
+    expect(discoverTopics).toHaveBeenCalledTimes(2)
+    expect(applyPreset).not.toHaveBeenCalled()
+    await settle()
+
+    // That failed too. Add's own try isn't forgotten, so this one saves.
+    fireEvent.click(add)
+    expect(applyPreset).toHaveBeenCalledWith('mopeka', {
+      label: 'Front tank',
+      vin: null,
+      topics: { LEVEL_PCT: LEVEL, TEMP_C: HEARD_TEMPERATURE, SENSOR_BATT_PCT: HEARD_BATTERY },
+    })
+    expect(discoverTopics).toHaveBeenCalledTimes(2)
+    await settle()
   })
 })
