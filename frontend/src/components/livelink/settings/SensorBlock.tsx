@@ -5,10 +5,14 @@ import { toast } from 'sonner'
 import { Check, Pencil, SlidersHorizontal, Trash2 } from 'lucide-react'
 
 import { Button, IconButton, Input, Select, useConfirm } from '@/components/ui'
+import { useCanManageInstance } from '@/hooks/useCanManageInstance'
+import { useLatestRequest } from '@/hooks/useLatestRequest'
 import { livelinkService } from '@/services/livelinkService'
-import type { DeviceReadingsResponse, LiveLinkDevice } from '@/types/livelink'
+import type { DeviceReadingsResponse, LiveLinkDevice, LiveLinkDeviceUpdate } from '@/types/livelink'
+import type { PresetInfo } from '@/types/livelinkTopicMap'
 import type { Vehicle } from '@/types/vehicle'
-import { getActionErrorMessage } from '@/utils/httpErrorHandler'
+import { getActionErrorMessage, parseApiError } from '@/utils/httpErrorHandler'
+import { offeredContents, tankContentsOptions } from '../tankContents'
 import DeviceReadingsList from './DeviceReadingsList'
 import SensorAlerts from './SensorAlerts'
 import TopicMapEditor from './TopicMapEditor'
@@ -18,22 +22,30 @@ import TopicMapEditor from './TopicMapEditor'
  * the way each WiCAN dongle is one row under WiCAN's.
  *
  * The header holds what belongs to the sensor itself (its name, whether it is
- * reporting, which vehicle it feeds); the body is its readings, two to a row,
- * then its alert lines. Topic mappings and delete are one click away but not
- * in the way.
+ * reporting, which vehicle it feeds); the body is what its tank holds, then
+ * its readings, two to a row, then its alert lines. Topic mappings and delete
+ * are one click away but not in the way.
  */
 
 interface Props {
   device: LiveLinkDevice
+  /** The preset it was made from, which says what its tank may hold. */
+  preset: PresetInfo
   vehicles: Vehicle[]
-  /** The sensor list or a status changed: the drawer reloads and the card
-   *  behind it refetches its strip. */
-  onChanged: () => void
+  /** A save hands up the device the PUT answered with, which the drawer swaps
+   *  in; a delete hands nothing, and the drawer reloads its list. Either way
+   *  the card behind it refetches its strip. */
+  onChanged: (updated?: LiveLinkDevice) => void
 }
 
-export default function SensorBlock({ device, vehicles, onChanged }: Props): ReactElement {
+type Change = Pick<LiveLinkDeviceUpdate, 'vin' | 'label' | 'tank_contents'>
+
+export default function SensorBlock({ device, preset, vehicles, onChanged }: Props): ReactElement {
   const { t } = useTranslation('settings')
   const confirm = useConfirm()
+  // Contents is admin-only on the server (it can reset the level's lines), so
+  // nobody else is offered it, and their edits never carry it.
+  const canChangeContents = useCanManageInstance()
   const idBase = useId()
   const [readings, setReadings] = useState<DeviceReadingsResponse | null>(null)
   const [readingsFailed, setReadingsFailed] = useState(false)
@@ -41,31 +53,44 @@ export default function SensorBlock({ device, vehicles, onChanged }: Props): Rea
   const [label, setLabel] = useState(device.label ?? '')
   const [showMappings, setShowMappings] = useState(false)
   const [busy, setBusy] = useState(false)
+  // A save reloads the readings while the mount's load may still be out. The
+  // older answer has the old lines, so only the newest one lands.
+  const latestReadings = useLatestRequest()
 
   const loadReadings = useCallback(async (): Promise<void> => {
     setReadingsFailed(false)
+    const request = livelinkService.getDeviceReadings(device.device_id)
+    const isLatest = latestReadings.begin(request)
     try {
-      setReadings(await livelinkService.getDeviceReadings(device.device_id))
+      const loaded = await request
+      if (isLatest()) setReadings(loaded)
     } catch {
-      setReadingsFailed(true)
+      if (isLatest()) setReadingsFailed(true)
     }
-  }, [device.device_id])
+  }, [device.device_id, latestReadings])
 
   useEffect(() => {
     void loadReadings()
   }, [loadReadings])
 
-  const update = async (change: { vin?: string; label?: string }): Promise<void> => {
+  const update = async (change: Change): Promise<void> => {
     setBusy(true)
     try {
-      await livelinkService.updateDevice(device.device_id, change)
+      const updated = await livelinkService.updateDevice(device.device_id, change)
       setRenaming(false)
-      onChanged()
-      // A rename renames the readings too (server side), and a link change
-      // changes which rows count as this sensor's.
+      onChanged(updated)
+      // A rename renames the readings too (server side), a link change
+      // changes which rows count as this sensor's, and a contents change
+      // between a supply and a holding tank resets the level's lines.
       await loadReadings()
     } catch (error) {
       toast.error(getActionErrorMessage(error, t('integrations.saveSettingsAction')))
+      // A 409: someone changed this sensor since it loaded (its contents, say).
+      // The drawer reloads it and the readings follow, so the screen shows the server's.
+      if (parseApiError(error).status === 409) {
+        onChanged()
+        await loadReadings()
+      }
     } finally {
       setBusy(false)
     }
@@ -97,6 +122,7 @@ export default function SensorBlock({ device, vehicles, onChanged }: Props): Rea
           ? [t('integrations.statusReceiving'), 'text-success']
           : [t('integrations.sensorNoData'), 'text-warning']
   const name = device.label || device.device_id
+  const offered = preset.contents ?? []
 
   return (
     <section
@@ -171,6 +197,30 @@ export default function SensorBlock({ device, vehicles, onChanged }: Props): Rea
 
       {!device.vin ? <p className="text-xs text-warning">{t('integrations.deviceNotLinked')}</p> : null}
 
+      {canChangeContents && offered.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <label htmlFor={`${idBase}-contents`} className="text-xs text-text-mute">
+            {t('integrations.tankContents')}
+          </label>
+          <Select
+            id={`${idBase}-contents`}
+            aria-label={t('integrations.tankContentsFor', { name })}
+            aria-describedby={`${idBase}-contents-hint`}
+            size="sm"
+            value={device.tank_contents ?? ''}
+            disabled={busy}
+            onChange={(e) => {
+              const picked = offeredContents(offered, e.target.value)
+              if (picked) void update({ tank_contents: picked })
+            }}
+            options={tankContentsOptions(offered, t)}
+          />
+          <p id={`${idBase}-contents-hint`} className="text-xs text-text-mute">
+            {t('integrations.tankContentsHint')}
+          </p>
+        </div>
+      ) : null}
+
       {readingsFailed ? (
         <div className="flex items-center gap-2">
           <p className="text-xs text-text-mute">{t('integrations.readingsLoadError')}</p>
@@ -190,6 +240,7 @@ export default function SensorBlock({ device, vehicles, onChanged }: Props): Rea
             readings={readings.readings}
             sensorLabel={device.label ?? undefined}
             onSaved={() => void loadReadings()}
+            onStale={() => void loadReadings()}
           />
         </>
       ) : null}

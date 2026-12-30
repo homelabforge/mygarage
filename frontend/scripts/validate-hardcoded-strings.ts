@@ -37,8 +37,10 @@
  * Exit code: 1 if any finding is absent from the baseline.
  */
 
+import { createRequire } from 'module'
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'fs'
 import { join, relative } from 'path'
+import type * as TS from 'typescript'
 import { ROOT } from './translation-utils'
 
 const SRC_DIR = join(ROOT, 'src')
@@ -176,32 +178,41 @@ function stripComments(source: string): string {
   return source.replace(/\/\*[\s\S]*?\*\//g, blankOut).replace(/^[ \t]*\/\/.*$/gm, blankOut)
 }
 
-/** What may follow a generic's closing `>`: the end of the line, or code carrying on. */
-const AFTER_GENERIC = /^[ \t]*(?:$|[\r\n;),.[])/
+/**
+ * The real TypeScript compiler, resolved through the package's own `main`.
+ * Same Bun auto-install stub hazard as `validate-units.ts:loadTypeScript`.
+ * Loaded on first use: most files never need it.
+ */
+let typescript: typeof TS | undefined
+function loadTypeScript(): typeof TS {
+  if (typescript) return typescript
+  const require = createRequire(import.meta.url)
+  const pkgDir = join(ROOT, 'node_modules', 'typescript')
+  const main = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf-8')).main as string
+  const api = require(join(pkgDir, main)) as typeof TS
+  if (typeof api.createSourceFile !== 'function' || typeof api.isSatisfiesExpression !== 'function') {
+    throw new Error('typescript did not expose createSourceFile/isSatisfiesExpression. Refusing to run.')
+  }
+  typescript = api
+  return api
+}
 
 /**
- * Whether the `<` just before `start` opens a TS generic rather than a JSX tag.
- * `Owner<b>` reads exactly like `Foo<Bar>`, so it's what follows the matching
- * `>` that decides: text means a tag, the end of the line or code means a type.
+ * Where each `x as T` and `x satisfies T` operand ends in `source`: the offset
+ * just past its `}` when it's an object literal. `Owner<b>` reads exactly like
+ * `Foo<Bar>`, and a newline can follow either's `>`, so only the parse can
+ * tell `} satisfies Owner<b>` the tag from `} satisfies Record<` the type.
  */
-function opensGeneric(source: string, start: number): boolean {
-  // `</p>` closes a tag.
-  if (source[start] === '/') return false
-  let depth = 1
-  // A type argument list is short; give up well before reading a whole file.
-  for (let i = start; i < source.length && i < start + 300; i++) {
-    const c = source[i]
-    if (c === '<') depth++
-    // `=>` in a function type isn't a closing bracket.
-    else if (c === '>' && source[i - 1] !== '=') {
-      depth--
-      if (depth > 0) continue
-      // `<br />` is a self-closing tag.
-      if (source[i - 1] === '/') return false
-      return AFTER_GENERIC.test(source.slice(i + 1, i + 40))
-    }
+function typeOperandEnds(source: string): Set<number> {
+  const ts = loadTypeScript()
+  const file = ts.createSourceFile('scan.tsx', source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TSX)
+  const ends = new Set<number>()
+  const visit = (node: TS.Node): void => {
+    if (ts.isAsExpression(node) || ts.isSatisfiesExpression(node)) ends.add(node.expression.end)
+    ts.forEachChild(node, visit)
   }
-  return false
+  visit(file)
+  return ends
 }
 
 function scanMultilineJsx(rawSource: string, rel: string): Finding[] {
@@ -214,6 +225,8 @@ function scanMultilineJsx(rawSource: string, rel: string): Finding[] {
   // `source` and can be sliced with the same offsets.
   const withComments = stripImports(rawSource)
   const commentLines = withComments.split('\n')
+  // Parsed once, and only for a file with a segment that might be a type.
+  let operandEnds: Set<number> | undefined
   for (const m of source.matchAll(JSX_TEXT_MULTILINE)) {
     const raw = m[1]
     const opener = m[0][0]
@@ -222,11 +235,13 @@ function scanMultilineJsx(rawSource: string, rel: string): Finding[] {
     if ((m.index ?? 0) > 0 && source[(m.index ?? 0) - 1] === '=') continue
     if (CODE_PUNCTUATION.test(raw)) continue
     // `} as Record<...>` is a TS assertion, not text after an expression: the
-    // segment is just `as TypeName` and its `<` opens a generic. Anything more in
-    // it is prose, and so is a `<` that turns out to be a tag.
-    const end = (m.index ?? 0) + m[0].length
-    if (opener === '}' && closer === '<' && /^\s*as\s+[A-Z][\w.]*$/.test(raw) && opensGeneric(source, end))
-      continue
+    // segment is just `as TypeName` and its `<` opens a generic. `satisfies` is
+    // the same shape. Anything more in it is prose, and so is a `<` that turns
+    // out to be a tag, which the parse knows (`typeOperandEnds`).
+    if (opener === '}' && closer === '<' && /^\s*(?:as|satisfies)\s+[A-Z][\w.]*$/.test(raw)) {
+      operandEnds ??= typeOperandEnds(rawSource)
+      if (operandEnds.has((m.index ?? 0) + 1)) continue
+    }
     // string literals and code identifiers, never JSX prose (which uses &apos;)
     if (/['"`]/.test(raw)) continue
     if (CODE_KEYWORD.test(raw)) continue

@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from app.services.mqtt_subscriber import DiscoveryBusyError
 from app.services.settings_service import reenter_message
 from tests.integration._secret_helpers import seed_rows, unreadable_ciphertext
 
@@ -87,10 +88,39 @@ async def test_the_service_clamps_defensively_for_non_http_callers(asked: int, l
 async def test_a_concurrent_sniff_is_refused(client, auth_headers):
     with patch(
         "app.routes.livelink_admin.mqtt_subscriber.discover_topics",
-        new=AsyncMock(side_effect=RuntimeError("A discovery run is already in progress")),
+        new=AsyncMock(side_effect=DiscoveryBusyError("A discovery run is already in progress")),
     ):
         resp = await client.post(URL, json={"prefix": "a/#"}, headers=auth_headers)
+    # A 409 is the one the add-sensor form waits out and retries.
     assert resp.status_code == 409
+    assert resp.json()["detail"] == "A discovery run is already in progress"
+
+
+@pytest.mark.asyncio
+async def test_the_busy_guard_raises_its_own_error():
+    """The real guard, not a mock: the route's 409 hangs on this class."""
+    from app.services import mqtt_subscriber as mod
+
+    sub = mod.MQTTSubscriber()
+    sub._discovering = True
+
+    with pytest.raises(DiscoveryBusyError, match="already in progress"):
+        await sub.discover_topics(prefix="a/#", seconds=1)
+    # A refused run leaves the guard to the run that holds it.
+    assert sub._discovering is True
+
+
+@pytest.mark.asyncio
+async def test_any_other_runtime_error_is_a_502_not_a_retryable_409(client, auth_headers):
+    """aiomqtt raises a RuntimeError of its own. It used to read as busy, so the
+    add-sensor form waited 12 s on it, and a bare 500 would lose the reason."""
+    with patch(
+        "app.routes.livelink_admin.mqtt_subscriber.discover_topics",
+        new=AsyncMock(side_effect=RuntimeError("Request id 7 is already pending")),
+    ):
+        resp = await client.post(URL, json={"prefix": "a/#"}, headers=auth_headers)
+    assert resp.status_code == 502, resp.text
+    assert resp.json()["detail"] == "MQTT listen failed: Request id 7 is already pending"
 
 
 @pytest.mark.asyncio
@@ -146,32 +176,35 @@ def subscriber_db(test_sessionmaker):
 
 
 @pytest.mark.asyncio
-async def test_discovery_with_mqtt_off_is_409_saying_so(
+async def test_discovery_with_mqtt_off_is_503_saying_so(
     client, auth_headers, db_session, keep_rows, subscriber_db
 ):
-    """It used to answer 200 with no topics, which reads as "nothing is publishing"."""
+    """It used to answer 200 with no topics, which reads as "nothing is publishing".
+
+    503, not 409: the add-sensor form retries a 409, and asking again won't
+    turn MQTT on."""
     await seed_rows(db_session, keep_rows, {**_MQTT, "livelink_mqtt_enabled": "false"})
 
     resp = await client.post(URL, json={"prefix": "a/#", "seconds": 1}, headers=auth_headers)
 
-    assert resp.status_code == 409, resp.text
+    assert resp.status_code == 503, resp.text
     assert "MQTT is off" in resp.json()["detail"]
 
 
 @pytest.mark.asyncio
-async def test_discovery_with_no_broker_host_is_409_saying_so(
+async def test_discovery_with_no_broker_host_is_503_saying_so(
     client, auth_headers, db_session, keep_rows, subscriber_db
 ):
     await seed_rows(db_session, keep_rows, {**_MQTT, "livelink_mqtt_broker_host": ""})
 
     resp = await client.post(URL, json={"prefix": "a/#", "seconds": 1}, headers=auth_headers)
 
-    assert resp.status_code == 409, resp.text
+    assert resp.status_code == 503, resp.text
     assert "broker host" in resp.json()["detail"]
 
 
 @pytest.mark.asyncio
-async def test_discovery_with_an_unreadable_password_is_409_saying_so(
+async def test_discovery_with_an_unreadable_password_is_503_saying_so(
     client, auth_headers, db_session, keep_rows, subscriber_db
 ):
     """Optional credential, so None would mean "connect anonymously". It stops
@@ -187,7 +220,7 @@ async def test_discovery_with_an_unreadable_password_is_409_saying_so(
     with patch("aiomqtt.Client") as mqtt_client:
         resp = await client.post(URL, json={"prefix": "a/#", "seconds": 1}, headers=auth_headers)
 
-    assert resp.status_code == 409, resp.text
+    assert resp.status_code == 503, resp.text
     assert reenter_message("MQTT password") in resp.json()["detail"]
     mqtt_client.assert_not_called()
 

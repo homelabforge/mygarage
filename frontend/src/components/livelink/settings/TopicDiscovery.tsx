@@ -9,11 +9,12 @@ import type { DiscoveredTopic } from '@/types/livelinkTopicMap'
 import { isMappableSample } from '@/types/livelinkTopicMap'
 import { parseApiError } from '@/utils/httpErrorHandler'
 
-/** The route says what's wrong in its detail: a 409 for MQTT off, no broker
- *  host or a password it can't read, and a 502 for the broker refusing.
- *  `getErrorMessage` swaps a 502's detail for a generic "server unavailable",
- *  which is exactly wrong here, so read the detail directly. */
-const DETAIL_STATUSES = new Set([409, 502])
+/** The route says what's wrong in its detail: a 409 for a listen already
+ *  running, a 503 for MQTT off, no broker host or a password it can't read,
+ *  and a 502 for the broker refusing. `getErrorMessage` swaps a 502's or a
+ *  503's detail for a generic "server unavailable", which is exactly wrong
+ *  here, so read the detail directly. */
+const DETAIL_STATUSES = new Set([409, 502, 503])
 
 /**
  * Listen to the broker briefly and list what it is publishing.

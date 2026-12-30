@@ -7,13 +7,20 @@ queues the send for after the commit. The send stamps the cooldown when a
 service takes it and leaves the hold when none does, as T6 did inline.
 
 Committed, not flushed: the send runs in its own session after the commit.
+
+A send's result can land after its lines changed. The retry hold is what says
+the result still belongs to the row: every decision stamps a new one, a line
+change clears it, and the write-back only lands while the row still carries
+the hold its send was decided with (R1-M2).
 """
 
 from __future__ import annotations
 
 import asyncio
 import itertools
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from dataclasses import dataclass
+from functools import partial
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -22,10 +29,17 @@ import pytest_asyncio
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.constants.livelink_vocab import TankContents
+from app.models.livelink_device import LiveLinkDevice
 from app.models.livelink_parameter import LiveLinkParameter
-from app.services import livelink_alerts
+from app.models.livelink_topic_map import LiveLinkTopicMap
+from app.services import livelink_alerts, livelink_service
+from app.services.livelink_alerts import ThresholdAlert
 from app.services.livelink_ingest import ingest
 from app.services.livelink_sources.base import MqttEnvelope
+from app.services.livelink_sources.generic_mqtt import GenericMqttModule
+from app.services.livelink_sources.presets import PRESETS
+from app.services.livelink_sources.presets.sensors import create_sensor, delete_sensor_readings
 from app.services.livelink_sources.wican import WicanModule
 from app.services.post_commit import drain
 from app.services.telemetry_service import TelemetryService
@@ -77,11 +91,15 @@ def _frame(device_id: str, value: float = 120.0) -> MqttEnvelope:
     return MqttEnvelope(f"wican/{device_id}/can/rx", f'{{"{KEY}": {value}}}'.encode())
 
 
-async def _param(db: AsyncSession) -> LiveLinkParameter:
+async def _row(db: AsyncSession, key: str) -> LiveLinkParameter:
     db.expire_all()
     return (
-        await db.execute(select(LiveLinkParameter).where(LiveLinkParameter.param_key == KEY))
+        await db.execute(select(LiveLinkParameter).where(LiveLinkParameter.param_key == key))
     ).scalar_one()
+
+
+async def _param(db: AsyncSession) -> LiveLinkParameter:
+    return await _row(db, KEY)
 
 
 class _Slow:
@@ -91,11 +109,29 @@ class _Slow:
         self.results = results
         self.release = asyncio.Event()
         self.calls = 0
+        self._gates = [self.release]
+        #: The post-commit job each send runs in, in call order, so a test can
+        #: wait for one send's write-back and commit without draining the rest.
+        self.jobs: list[asyncio.Task[Any]] = []
 
     async def __call__(self, *args: Any, **kwargs: Any) -> dict[str, bool]:
         self.calls += 1
+        job = asyncio.current_task()
+        if job is not None:
+            self.jobs.append(job)
         await self.release.wait()
         return self.results
+
+    def hold_later_sends(self) -> asyncio.Event:
+        """The gate the sends already out wait on. `release` now answers only later ones."""
+        earlier = self.release
+        self.release = asyncio.Event()
+        self._gates.append(self.release)
+        return earlier
+
+    def release_all(self) -> None:
+        for gate in self._gates:
+            gate.set()
 
 
 @pytest_asyncio.fixture
@@ -105,7 +141,7 @@ async def slow(monkeypatch) -> AsyncGenerator[_Slow]:
     service = _Slow({"ntfy": True})
     monkeypatch.setattr(SEND, service)
     yield service
-    service.release.set()
+    service.release_all()
     await drain()
 
 
@@ -225,8 +261,9 @@ async def _tank_state(db: AsyncSession) -> str | None:
     ).scalar_one()
 
 
-async def _level(db: AsyncSession, vin: str, value: float) -> None:
-    await TelemetryService(db).check_thresholds(vin, TANK, value, once=True)
+async def _level(db: AsyncSession, vin: str, value: float, key: str = TANK) -> None:
+    """The level reads `value`: past a line, a send goes out, decided on the lines it has now."""
+    await TelemetryService(db).check_thresholds(vin, key, value, once=True)
     await db.commit()
     await asyncio.sleep(0)  # the send starts
 
@@ -276,3 +313,385 @@ async def test_jitter_while_the_send_is_out_keeps_the_band(
     await drain()
 
     assert await _tank_state(db_session) == "low"
+
+
+# ---------------------------------------------------------------------------
+# A line change while the send is out (R1-M2). The cases a contents flip
+# shares are further down, run both ways.
+# ---------------------------------------------------------------------------
+
+
+async def _put(client, headers, key: str, body: dict[str, object]) -> None:
+    resp = await client.put(f"/api/livelink/parameters/{key}", json=body, headers=headers)
+    assert resp.status_code == 200, resp.text
+
+
+async def _outcome(db: AsyncSession, key: str = TANK) -> tuple[object, ...]:
+    """(alert_state, alert_retry_at, warning_last_notified_at) as stored."""
+    row = await _row(db, key)
+    return row.alert_state, row.alert_retry_at, row.warning_last_notified_at
+
+
+@pytest.mark.usefixtures("tank")
+async def test_a_late_result_leaves_a_newer_hold_and_its_send_alone(
+    db_session: AsyncSession, make_livelink_vehicle, slow: _Slow, client, auth_headers
+):
+    """After the change the next reading decides again, with a hold of its
+    own. The first send answers while the second is still out: it must not
+    clear that hold or store its band. The second still lands."""
+    vin, _device = await make_livelink_vehicle("b61", str(next(_SEQ)))
+    await db_session.commit()
+
+    await _level(db_session, vin, 20.0)
+    first = slow.hold_later_sends()
+    await _put(client, auth_headers, TANK, {"warning_min": 30})
+    await _level(db_session, vin, 28.0)
+    _state, newer, _stamp = await _outcome(db_session)
+    assert newer is not None
+
+    assert len(slow.jobs) == 2
+    first.set()
+    await slow.jobs[0]
+
+    assert await _outcome(db_session) == (None, newer, None)
+
+    slow.release.set()
+    await drain()
+
+    state, hold, stamp = await _outcome(db_session)
+    assert (slow.calls, state, hold) == (2, "low", None)
+    assert stamp is not None
+
+
+@pytest.mark.usefixtures("coolant")
+async def test_a_hold_committed_after_the_edit_loaded_the_row_is_still_cleared(
+    db_session: AsyncSession, make_livelink_vehicle, slow: _Slow, client, auth_headers, monkeypatch
+):
+    """F-1: the edit loaded the row before an ingest committed a new hold, so
+    the row it holds says there's none. Writing None to that attribute is a
+    no-op and the hold would survive; the clear is an UPDATE instead. Red on
+    main: nothing clears it."""
+    device_id = await _wican(db_session, make_livelink_vehicle)
+    get_parameter = TelemetryService.get_parameter
+    ingested: list[bool] = []
+
+    async def _then_ingest(self: TelemetryService, param_key: str) -> LiveLinkParameter | None:
+        param = await get_parameter(self, param_key)
+        if not ingested:
+            ingested.append(True)
+            async with AsyncSession(
+                db_session.bind, expire_on_commit=False, autoflush=False
+            ) as other:
+                await ingest(WicanModule(), _frame(device_id), other)
+                await other.commit()
+            await asyncio.sleep(0)  # the send starts
+        return param
+
+    monkeypatch.setattr(TelemetryService, "get_parameter", _then_ingest)
+    await _put(client, auth_headers, KEY, {"warning_max": 110})
+
+    assert ingested == [True]
+    assert slow.calls == 1
+    state, hold, _stamp = await _outcome(db_session, KEY)
+    assert (state, hold) == (None, None)
+
+    slow.release.set()
+    await drain()
+
+    assert await _outcome(db_session, KEY) == (None, None, None)
+
+
+@pytest.mark.usefixtures("tank")
+async def test_with_nothing_changed_the_write_back_still_lands(
+    db_session: AsyncSession, make_livelink_vehicle, slow: _Slow
+):
+    """Regression guard: the band stored and the hold cleared, as before the
+    guard. Paired with the line-change tests, which fail on main."""
+    vin, _device = await make_livelink_vehicle("b61", str(next(_SEQ)))
+    await db_session.commit()
+
+    await _level(db_session, vin, 20.0)
+    slow.release.set()
+    await drain()
+
+    state, hold, stamp = await _outcome(db_session)
+    assert (state, hold) == ("low", None)
+    assert stamp is not None
+
+
+@pytest.mark.usefixtures("tank")
+async def test_a_parameter_deleted_while_the_send_is_out_writes_nothing(
+    db_session: AsyncSession, make_livelink_vehicle, slow: _Slow, caplog_only, caplog
+) -> None:
+    """Regression guard: the UPDATE matches no row, and the job doesn't fail.
+    Paired with the line-change tests, which fail on main."""
+    vin, _device = await make_livelink_vehicle("b61", str(next(_SEQ)))
+    await db_session.commit()
+
+    await _level(db_session, vin, 20.0)
+    await db_session.execute(delete(LiveLinkParameter).where(LiveLinkParameter.param_key == TANK))
+    await db_session.commit()
+    with caplog_only("app.services.post_commit"):
+        slow.release.set()
+        await drain()
+
+    assert slow.calls == 1
+    assert [r.getMessage() for r in caplog.records if r.name == "app.services.post_commit"] == []
+    gone = await db_session.execute(
+        select(LiveLinkParameter.id).where(LiveLinkParameter.param_key == TANK)
+    )
+    assert gone.first() is None
+
+
+# ---------------------------------------------------------------------------
+# A holding tank, through a real preset ingest
+# ---------------------------------------------------------------------------
+
+MOPEKA = PRESETS["mopeka"]
+
+
+@dataclass(frozen=True)
+class _Sensor:
+    vin: str
+    device_id: str
+    topic: str
+    #: The level's parameter key.
+    key: str
+
+
+async def _make_sensor(db: AsyncSession, make_livelink_vehicle, contents: TankContents) -> _Sensor:
+    """A Mopeka sensor made the way the preset makes one, its level mapped."""
+    vin, _wican_device = await make_livelink_vehicle("b61", str(next(_SEQ)))
+    topic = f"test/b61/{next(_SEQ)}/{contents}/level_percent"
+    device = await create_sensor(db, MOPEKA, "Tank", vin, {"LEVEL_PCT": topic}, contents=contents)
+    await db.commit()
+    index = MOPEKA.index_of_device(device.device_id)
+    assert index is not None
+    return _Sensor(vin, device.device_id, topic, MOPEKA.key(index, "LEVEL_PCT"))
+
+
+async def _remove_sensor(db: AsyncSession, device_id: str) -> None:
+    await drain()
+    await db.rollback()
+    # The rollback expired it; read it again rather than lazy load in async.
+    device = (
+        await db.execute(select(LiveLinkDevice).where(LiveLinkDevice.device_id == device_id))
+    ).scalar_one()
+    await delete_sensor_readings(db, device)
+    await db.execute(delete(LiveLinkTopicMap).where(LiveLinkTopicMap.device_id == device_id))
+    await db.execute(delete(LiveLinkDevice).where(LiveLinkDevice.device_id == device_id))
+    await db.commit()
+
+
+@pytest_asyncio.fixture
+async def grey_sensor(db_session: AsyncSession, make_livelink_vehicle) -> AsyncGenerator[_Sensor]:
+    """A grey water sensor, its level on the high side from the start. Gone afterwards."""
+    sensor = await _make_sensor(db_session, make_livelink_vehicle, "grey_water")
+    yield sensor
+    await _remove_sensor(db_session, sensor.device_id)
+
+
+async def test_a_holding_tank_through_a_preset_ingest_notifies_twice_until_emptied(
+    db_session: AsyncSession, grey_sensor: _Sensor, monkeypatch
+):
+    """High, critical high, back under critical, then emptied: two sends, and
+    the next fill sends again. Each reading is ingested, committed and sent
+    after the commit, and the parameter is read back from the database."""
+    topic, key = grey_sensor.topic, grey_sensor.key
+    send = AsyncMock(return_value={"ntfy": True})
+    monkeypatch.setattr(SEND, send)
+    module = GenericMqttModule()
+    await module.refresh(db_session)
+
+    states: list[str | None] = []
+    for level in (80.0, 95.0, 85.0, 80.0, 70.0):
+        await ingest(module, MqttEnvelope(topic, str(level).encode()), db_session)
+        await db_session.commit()
+        await drain()
+        states.append((await _row(db_session, key)).alert_state)
+
+    bands = [call.kwargs["band"] for call in send.await_args_list]
+    assert bands == ["high", "critical_high"]
+    assert states == ["high", "critical_high", "critical_high", "critical_high", None]
+    assert [call.kwargs["threshold_value"] for call in send.await_args_list] == [75.0, 90.0]
+
+    await ingest(module, MqttEnvelope(topic, b"80"), db_session)
+    await db_session.commit()
+    await drain()
+
+    assert [call.kwargs["band"] for call in send.await_args_list][2:] == ["high"]
+    assert (await _row(db_session, key)).alert_state == "high"
+
+
+# ---------------------------------------------------------------------------
+# A line change or a contents flip while the send is out (R1-M2), each
+# through its real PUT
+# ---------------------------------------------------------------------------
+
+
+@pytest_asyncio.fixture
+async def propane_sensor(
+    db_session: AsyncSession, make_livelink_vehicle
+) -> AsyncGenerator[_Sensor]:
+    """A propane sensor: Low 25, Critical 10. Gone afterwards."""
+    sensor = await _make_sensor(db_session, make_livelink_vehicle, "propane")
+    yield sensor
+    await _remove_sensor(db_session, sensor.device_id)
+
+
+async def _flip(client, headers, device_id: str, contents: str) -> None:
+    resp = await client.put(
+        f"/api/livelink/devices/{device_id}", json={"tank_contents": contents}, headers=headers
+    )
+    assert resp.status_code == 200, resp.text
+
+
+async def _lines(db: AsyncSession, key: str) -> tuple[float | None, ...]:
+    row = await _row(db, key)
+    return row.warning_min, row.critical_min, row.warning_max, row.critical_max
+
+
+@dataclass(frozen=True)
+class _Change:
+    """An edit that moves a level's lines while its send is out, and its undo."""
+
+    vin: str
+    #: The level's parameter key.
+    key: str
+    make: Callable[[], Awaitable[None]]
+    #: Puts the decision's very lines back.
+    undo: Callable[[], Awaitable[None]]
+    #: The level's four lines after `make`, and after `undo`.
+    made: tuple[float | None, ...]
+    undone: tuple[float | None, ...]
+
+
+@pytest_asyncio.fixture(params=["line", "flip"])
+async def change(
+    request, tank: None, db_session: AsyncSession, make_livelink_vehicle, client, auth_headers
+) -> AsyncGenerator[_Change]:
+    """A line PUT on a plain level (Low 25), or a propane sensor (Low 25,
+    Critical 10) flipped to grey water and back. The flip's sensor is gone
+    afterwards."""
+    if request.param == "line":
+        vin, _device = await make_livelink_vehicle("b61", str(next(_SEQ)))
+        await db_session.commit()
+        yield _Change(
+            vin,
+            TANK,
+            make=partial(_put, client, auth_headers, TANK, {"warning_min": 30}),
+            undo=partial(_put, client, auth_headers, TANK, {"warning_min": 25}),
+            made=(30.0, None, None, None),
+            undone=(25.0, None, None, None),
+        )
+        return
+    sensor = await _make_sensor(db_session, make_livelink_vehicle, "propane")
+    yield _Change(
+        sensor.vin,
+        sensor.key,
+        make=partial(_flip, client, auth_headers, sensor.device_id, "grey_water"),
+        undo=partial(_flip, client, auth_headers, sensor.device_id, "propane"),
+        made=(None, None, 75.0, 90.0),
+        undone=(25.0, 10.0, None, None),
+    )
+    await _remove_sensor(db_session, sensor.device_id)
+
+
+async def test_a_change_while_the_send_is_out_drops_its_result(
+    db_session: AsyncSession, change: _Change, slow: _Slow
+):
+    """(a) The send was decided on the old lines, so its band and stamp don't
+    land. A 'low' decided on a propane tank's lines, stored over a grey
+    tank's, would sit there until the tank happened to cross back. Red on main
+    for the line PUT: it stored 'low' and stamped the cooldown."""
+    await _level(db_session, change.vin, 20.0, key=change.key)
+    await change.make()
+    slow.release.set()
+    await drain()
+
+    assert slow.calls == 1
+    assert await _outcome(db_session, change.key) == (None, None, None)
+    assert await _lines(db_session, change.key) == change.made
+
+
+async def test_a_change_between_the_send_and_its_write_back_drops_it(
+    db_session: AsyncSession, change: _Change, slow: _Slow, monkeypatch
+):
+    """(b) By then the send has left `_in_flight`, so nothing in memory can
+    tell: only the hold can. The change commits before the UPDATE runs, while
+    the job's own session holds no write lock."""
+    write_back = livelink_alerts._write_back
+    changed: list[bool] = []
+
+    async def _change_first(db: AsyncSession, alert: ThresholdAlert) -> None:
+        changed.append(alert.param_id not in livelink_alerts._in_flight)
+        await change.make()
+        await write_back(db, alert)
+
+    monkeypatch.setattr(livelink_alerts, "_write_back", _change_first)
+
+    await _level(db_session, change.vin, 20.0, key=change.key)
+    slow.release.set()
+    await drain()
+
+    assert changed == [True]
+    assert await _outcome(db_session, change.key) == (None, None, None)
+
+
+async def test_a_change_and_its_undo_still_drop_the_result(
+    db_session: AsyncSession, change: _Change, slow: _Slow
+):
+    """(c) ABA: the undo puts the decision's very lines back, so a check on the
+    lines would let the result through. The hold it was decided with is gone."""
+    await _level(db_session, change.vin, 20.0, key=change.key)
+    await change.make()
+    await change.undo()
+    slow.release.set()
+    await drain()
+
+    assert await _lines(db_session, change.key) == change.undone
+    assert await _outcome(db_session, change.key) == (None, None, None)
+
+
+async def test_a_hold_committed_after_the_flip_loaded_the_row_is_still_cleared(
+    db_session: AsyncSession,
+    propane_sensor: _Sensor,
+    slow: _Slow,
+    client,
+    auth_headers,
+    monkeypatch,
+):
+    """F-1: the flip holds the device and the level's row as they were before
+    an ingest committed a new hold. Writing None over that loaded None writes
+    nothing and the hold would survive; the clear is an UPDATE instead."""
+    module = GenericMqttModule()
+    await module.refresh(db_session)
+    stage = livelink_service.stage_contents_change
+    ingested: list[bool] = []
+
+    async def _ingest_first(db: AsyncSession, *args: Any) -> None:
+        loaded = (
+            await db.execute(
+                select(LiveLinkParameter).where(LiveLinkParameter.param_key == propane_sensor.key)
+            )
+        ).scalar_one()
+        assert loaded.alert_retry_at is None
+        async with AsyncSession(db_session.bind, expire_on_commit=False, autoflush=False) as other:
+            await ingest(module, MqttEnvelope(propane_sensor.topic, b"20"), other)
+            await other.commit()
+        await asyncio.sleep(0)  # the send starts
+        ingested.append(True)
+        await stage(db, *args)
+
+    monkeypatch.setattr(livelink_service, "stage_contents_change", _ingest_first)
+    await _flip(client, auth_headers, propane_sensor.device_id, "grey_water")
+
+    assert ingested == [True]
+    assert slow.calls == 1
+    state, hold, _stamp = await _outcome(db_session, propane_sensor.key)
+    assert (state, hold) == (None, None)
+
+    slow.release.set()
+    await drain()
+
+    assert await _outcome(db_session, propane_sensor.key) == (None, None, None)

@@ -7,6 +7,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
 
+from app.constants.livelink_vocab import TankContents
 from app.schemas._nullability import reject_null
 from app.schemas.livelink import DEVICE_ID_PATTERN
 from app.utils.lenient_vocab import LenientVocab, lenient_reader
@@ -145,6 +146,13 @@ class PresetInfo(BaseModel):
     description: str
     kind: str
     readings: list[PresetReadingInfo]
+    contents: list[TankContents] = Field(
+        default_factory=list,
+        description="What a sensor's tank may hold, in the order offered. Empty when it doesn't say",
+    )
+    default_contents: TankContents | None = Field(
+        default=None, description="What a new sensor holds unless told otherwise"
+    )
 
 
 class PresetApplyRequest(BaseModel):
@@ -157,6 +165,14 @@ class PresetApplyRequest(BaseModel):
 
     label: str = Field(..., min_length=1, max_length=60)
     vin: str | None = Field(default=None, min_length=17, max_length=17)
+    contents: TankContents | None = Field(
+        default=None,
+        description=(
+            "What the sensor's tank holds, which picks its level's alert lines. "
+            "Omitted or null is the preset's default; a preset with no contents "
+            "refuses any other value."
+        ),
+    )
     topics: dict[str, str] = Field(
         ...,
         description=(

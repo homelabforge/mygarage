@@ -16,6 +16,7 @@ from decimal import Decimal
 from sqlalchemy import and_, delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.constants.livelink_vocab import LINE_COLUMN
 from app.database import is_sqlite
 from app.models.livelink_device import LiveLinkDevice
 from app.models.livelink_device_unit import SOURCE_LEGACY, SOURCE_WIRE, LiveLinkDeviceUnit
@@ -43,7 +44,7 @@ MAX_KEYS_PER_DEVICE = 512
 _LEGACY_KEPT_WARNED: set[tuple[str, str]] = set()
 
 #: The alert lines on a parameter row, all compared in its stored unit.
-_LINE_FIELDS = ("warning_min", "warning_max", "critical_min")
+_LINE_FIELDS = tuple(LINE_COLUMN.values())
 
 
 class DeviceUnitService:

@@ -79,7 +79,7 @@ describe('AddSourceDrawer', () => {
     renderDrawer()
 
     expect(await screen.findByText('Mopeka')).toBeInTheDocument()
-    expect(screen.getByText('settings:integrations.presets.mopeka.description')).toBeInTheDocument()
+    expect(screen.getByText('settings:integrations.presets.mopeka.descriptionTanks')).toBeInTheDocument()
     expect(screen.queryByText(PRESET.description)).not.toBeInTheDocument()
   })
 

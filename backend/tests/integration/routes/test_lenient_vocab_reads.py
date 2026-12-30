@@ -207,6 +207,48 @@ async def test_a_device_status_outside_its_vocabulary_reads_as_unknown(
         await _drop_device(db_session, device_id)
 
 
+async def test_a_tank_contents_outside_its_vocabulary_reads_as_the_default_logged_once(
+    client, auth_headers, db_session, caplog
+):
+    """A Mopeka sensor's unknown contents reads as propane, the preset's
+    default, on the list and on the device. Its response field reads leniently
+    too, and logged under its own name it said the same value fell back to
+    null: two lines that disagree about one value. One line, the one the
+    response actually serves."""
+    device_id = _device_id()
+    db_session.add(
+        LiveLinkDevice(
+            device_id=device_id, kind="generic_mqtt", preset_key="mopeka", tank_contents="propane"
+        )
+    )
+    await db_session.commit()
+    try:
+        await _corrupt(
+            db_session,
+            "livelink_devices",
+            "tank_contents",
+            "diesel",
+            key="device_id",
+            value=device_id,
+        )
+        caplog.set_level(logging.WARNING, logger=LOGGER)
+
+        listed = await read_ok(client, auth_headers, "/api/livelink/devices")
+        one = await read_ok(client, auth_headers, f"/api/livelink/devices/{device_id}")
+
+        (mine,) = [entry for entry in listed["devices"] if entry["device_id"] == device_id]
+        assert (mine["tank_contents"], one["tank_contents"]) == ("propane", "propane")
+        about = [
+            record.getMessage()
+            for record in caplog.records
+            if record.name == LOGGER and "'diesel'" in record.getMessage()
+        ]
+        assert len(about) == 1, about
+        assert "read as propane" in about[0], about[0]
+    finally:
+        await _drop_device(db_session, device_id)
+
+
 # ecu_status only: the vehicle status's device_status is computed from
 # `online` now (R7), so a stored value never reaches it. A stored 'melted' just
 # isn't online, and reads 'offline'.

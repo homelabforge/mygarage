@@ -2790,11 +2790,13 @@ export interface paths {
         get: operations["get_device_api_livelink_devices__device_id__get"];
         /**
          * Update Device
-         * @description Update a device (label, VIN link, enabled status).
+         * @description Update a device (label, VIN link, enabled status, a sensor's tank contents).
          *
          *     **Security:**
          *     - Owner of the device's CURRENT linked vehicle, and -- when relinking -- of
          *       the TARGET vehicle too (D-5 both-VIN check). Unlinked devices are admin-only.
+         *     - Tank contents are admin-only: a change between a supply and a holding
+         *       tank rewrites the level's alert lines, which only an admin may edit.
          */
         put: operations["update_device_api_livelink_devices__device_id__put"];
         post?: never;
@@ -3488,9 +3490,11 @@ export interface paths {
          * Discover Topics
          * @description Listen briefly and report what the broker is publishing.
          *
-         *     409 when a run is already going or MQTT can't connect as configured (off,
-         *     no broker host), 502 with the broker's message when it refuses or can't be
-         *     reached.
+         *     409 when a run is already going, which clears once it ends, so a caller
+         *     can wait and ask again. 503 when MQTT can't connect as configured (off, no
+         *     broker host, a password it can't read), which asking again won't fix. 502
+         *     with the broker's message when it refuses or can't be reached, and with
+         *     the error when the listen fails some other way.
          */
         post: operations["discover_topics_api_livelink_topic_discovery_post"];
         delete?: never;
@@ -10940,12 +10944,17 @@ export interface components {
         DeviceReading: {
             /**
              * Alert Lines
-             * @description The alert lines Settings offers for this reading: a preset sensor's tank level offers low and critical, its battery low. Empty for anything else.
+             * @description The alert lines Settings offers for this reading: a preset sensor's tank level offers low and critical for a supply (propane, fresh water) or high and critical_high for a holding tank (grey, black water), its battery low. Empty for anything else.
              */
-            alert_lines?: ("low" | "critical")[];
+            alert_lines?: ("low" | "critical" | "high" | "critical_high")[];
+            /**
+             * Critical Max
+             * @description The critical alert line above high, if set
+             */
+            critical_max?: number | null;
             /**
              * Critical Min
-             * @description The critical alert line, if set
+             * @description The critical alert line below low, if set
              */
             critical_min?: number | null;
             /** Display Name */
@@ -10981,6 +10990,11 @@ export interface components {
              * @description None when never reported
              */
             value?: number | null;
+            /**
+             * Warning Max
+             * @description The high alert line, if set
+             */
+            warning_max?: number | null;
             /**
              * Warning Min
              * @description The low alert line, if set
@@ -14101,6 +14115,11 @@ export interface components {
              * @description Device IP on local network
              */
             sta_ip?: string | null;
+            /**
+             * Tank Contents
+             * @description What a preset sensor's tank holds, which picks its level's alert lines. A sensor stored with none, or with a value this version doesn't know, reads as its preset's default. Null for a device with no contents.
+             */
+            tank_contents?: ("propane" | "fresh_water" | "grey_water" | "black_water") | null;
             /** Updated At */
             updated_at: string | null;
             /**
@@ -14135,6 +14154,11 @@ export interface components {
              */
             odometer_unit?: ("km" | "mi" | "auto") | null;
             /**
+             * Tank Contents
+             * @description What a preset sensor's tank holds. Admin only, since it can reset the level's alert lines: between a supply (propane, fresh water) and a holding tank (grey, black water) they go back to that kind's defaults. Omitted leaves it as it is; null, or a device whose preset has no contents, is a 422.
+             */
+            tank_contents?: ("propane" | "fresh_water" | "grey_water" | "black_water") | null;
+            /**
              * Vin
              * @description VIN to link the device to, any case. An empty string UNLINKS it; omitted or null leaves the link unchanged. Same convention as odometer_param_key below.
              */
@@ -14164,6 +14188,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Critical Max */
+            critical_max: number | null;
             /** Critical Min */
             critical_min: number | null;
             /**
@@ -14218,6 +14244,11 @@ export interface components {
              * @description Category for grouping
              */
             category?: string | null;
+            /**
+             * Critical Max
+             * @description Urgent alert if value exceeds; must sit above warning_max. In the reading's canonical metric unit (°C, km/h, kPa, km); a raw-unit reading in its own unit
+             */
+            critical_max?: number | null;
             /**
              * Critical Min
              * @description Urgent alert if value drops below; must sit under warning_min. In the reading's canonical metric unit (°C, km/h, kPa, km); a raw-unit reading in its own unit
@@ -14427,6 +14458,16 @@ export interface components {
              * @description Every reading the sensor maps, in the preset's order, the fill included
              */
             readings?: components["schemas"]["LiveSensorReading"][];
+            /**
+             * Stale Key
+             * @description The reading whose newer non-zero value says the fill hasn't been measured since (rejected readings), when mapped
+             */
+            stale_key?: string | null;
+            /**
+             * Tank Contents
+             * @description What the tank holds, which picks its picture and its level's alert lines. A sensor stored with none, or with a value this version doesn't know, reads as its preset's default.
+             */
+            tank_contents?: ("propane" | "fresh_water" | "grey_water" | "black_water") | null;
         };
         /**
          * LiveSensorReading
@@ -16177,6 +16218,11 @@ export interface components {
          *     checked here.
          */
         PresetApplyRequest: {
+            /**
+             * Contents
+             * @description What the sensor's tank holds, which picks its level's alert lines. Omitted or null is the preset's default; a preset with no contents refuses any other value.
+             */
+            contents?: ("propane" | "fresh_water" | "grey_water" | "black_water") | null;
             /** Label */
             label: string;
             /**
@@ -16194,6 +16240,16 @@ export interface components {
          * @description A sensor template, as the add-sensor form needs it.
          */
         PresetInfo: {
+            /**
+             * Contents
+             * @description What a sensor's tank may hold, in the order offered. Empty when it doesn't say
+             */
+            contents?: ("propane" | "fresh_water" | "grey_water" | "black_water")[];
+            /**
+             * Default Contents
+             * @description What a new sensor holds unless told otherwise
+             */
+            default_contents?: ("propane" | "fresh_water" | "grey_water" | "black_water") | null;
             /** Description */
             description: string;
             /** Kind */
@@ -19028,9 +19084,14 @@ export interface components {
         TelemetryLatestValue: {
             /**
              * Alert Band
-             * @description Which alert line the value is past: below low, below critical (a tank's red line, under low), or above high. None inside its lines.
+             * @description Which alert line the value is past: below low, below critical (a tank's red line, under low), above high, or above critical high (a holding tank's red line, over high). None inside its lines.
              */
-            alert_band?: ("low" | "critical" | "high") | null;
+            alert_band?: ("low" | "critical" | "high" | "critical_high") | null;
+            /**
+             * Critical Max
+             * @description Urgent high threshold, above warning_max
+             */
+            critical_max?: number | null;
             /**
              * Display Name
              * @description User-friendly name

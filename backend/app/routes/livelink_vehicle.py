@@ -222,6 +222,7 @@ async def get_vehicle_livelink_status(
                 timestamp=lv.timestamp,
                 warning_min=param.warning_min if param else None,
                 warning_max=param.warning_max if param else None,
+                critical_max=param.critical_max if param else None,
                 in_warning=band is not None,
                 alert_band=band,
                 show_on_dashboard=bool(param.show_on_dashboard) if param else True,

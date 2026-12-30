@@ -4,21 +4,19 @@ Built on the real model schema, so the FK and the column types are the ones a
 migrated database has.
 """
 
-import importlib
-import importlib.util
 import logging
 from datetime import date
 from pathlib import Path
 
 import pytest
-from sqlalchemy import Engine, MetaData, create_engine, text
+from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.orm import Session
 
 import app.migrations as _m
 from app.models.service_line_item import ServiceLineItem
 from app.models.service_visit import ServiceVisit
 from app.models.vehicle import Vehicle
-from tests.migrations._loader import load_migration
+from tests.migrations._loader import load_migration, metadata
 
 pytestmark = pytest.mark.migrations
 
@@ -31,21 +29,9 @@ def _load():
     return load_migration(_NAME)
 
 
-def _metadata() -> MetaData:
-    """Every model registered, so create_all builds the whole schema the FKs need."""
-    import app.models as models_pkg
-
-    for py in sorted(Path(models_pkg.__file__).parent.glob("*.py")):
-        if py.stem != "__init__":
-            importlib.import_module(f"app.models.{py.stem}")
-    from app.database import Base
-
-    return Base.metadata
-
-
 def _seed(engine: Engine) -> dict[str, int]:
     """Two visits. Visit A has an inspection and four repairs, one link of each kind."""
-    _metadata().create_all(engine)
+    metadata().create_all(engine)
     with Session(engine) as s:
         s.add(Vehicle(vin=_VIN, nickname="142", vehicle_type="Car"))
         s.flush()

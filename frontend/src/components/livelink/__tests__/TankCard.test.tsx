@@ -52,6 +52,12 @@ const renderCard = (values: TelemetryLatestValue[] = VALUES, sensor: LiveSensor 
     <TankCard sensor={sensor} values={new Map(values.map((v) => [v.param_key, v]))} unitFormat={IMPERIAL} />,
   )
 
+/** Which picture the card drew: the bottle is taller than wide, the holding tank wider. */
+const shapeOf = (container: HTMLElement): 'bottle' | 'holding' => {
+  const body = container.querySelector('clipPath rect')!
+  return Number(body.getAttribute('width')) > Number(body.getAttribute('height')) ? 'holding' : 'bottle'
+}
+
 /** The value shown beside a reading's short name. */
 const shownFor = (name: string): string | null =>
   screen.getByText(name, { selector: 'dt' }).nextElementSibling?.textContent ?? null
@@ -97,6 +103,8 @@ describe('TankCard', () => {
     [null, 'fill-primary'],
     ['low', 'fill-warning'],
     ['critical', 'fill-danger'],
+    // A holding tank's red line, over High.
+    ['critical_high', 'fill-danger'],
   ] as const)('colours the tank by the line it is past (%s)', (band, fill) => {
     const { container } = renderCard([value('LEVEL_PCT', 'level', 30, { unit: '%', alert_band: band })])
 
@@ -107,6 +115,7 @@ describe('TankCard', () => {
     ['low', 'livelink.tankLow', 'livelink.tankLevelLow'],
     ['critical', 'livelink.tankCritical', 'livelink.tankLevelCritical'],
     ['high', 'livelink.tankHigh', 'livelink.tankLevelHigh'],
+    ['critical_high', 'livelink.tankCritical', 'livelink.tankLevelCritical'],
   ] as const)('says a %s tank in words, not only in colour', (band, word, label) => {
     // An amber or red accent fills a normal tank in nearly the alert's own
     // colour, so the colour alone cannot carry the alert.
@@ -165,5 +174,27 @@ describe('TankCard', () => {
     renderCard()
 
     expect(screen.getAllByText('livelink.lastReading')).toHaveLength(1)
+  })
+
+  it.each([
+    ['fresh_water', 'holding'],
+    ['grey_water', 'holding'],
+    ['black_water', 'holding'],
+  ] as const)('draws a %s tank as a holding tank', (contents, shape) => {
+    const { container } = renderCard(VALUES, { ...SENSOR, tank_contents: contents })
+
+    expect(shapeOf(container)).toBe(shape)
+  })
+
+  it.each([
+    ['propane', 'propane'],
+    // The server reads one it doesn't know as null; one that slips past still gets the bottle.
+    ['no contents', null],
+    ['an unknown value', 'diesel'],
+  ] as const)('draws the bottle for %s (guard)', (_, contents) => {
+    // Guard: passes on main, where every tank is the bottle. Its pair is the holding table above.
+    const { container } = renderCard(VALUES, { ...SENSOR, tank_contents: contents as LiveSensor['tank_contents'] })
+
+    expect(shapeOf(container)).toBe('bottle')
   })
 })

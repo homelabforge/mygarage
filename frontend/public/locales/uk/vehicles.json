@@ -874,9 +874,11 @@
     "tankLevelLow": "Рівень {{level}}%, низький",
     "tankLevelCritical": "Рівень {{level}}%, критичний",
     "tankLevelHigh": "Рівень {{level}}%, високий",
+    "tankLevelOld": "Рівень {{level}}%, останнє вимірювання {{age}}",
     "tankLow": "Низький",
     "tankCritical": "Критичний",
     "tankHigh": "Високий",
+    "tankOld": "Застаріле показання",
     "lastReading": "Останнє показання {{age}}"
   },
   "noteList": {

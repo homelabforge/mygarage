@@ -20,7 +20,7 @@ interface PresetText {
 
 const PRESET_TEXT: Readonly<Record<string, PresetText>> = {
   mopeka: {
-    descriptionKey: 'settings:integrations.presets.mopeka.description',
+    descriptionKey: 'settings:integrations.presets.mopeka.descriptionTanks',
     readings: {
       LEVEL_PCT: { labelKey: 'settings:integrations.presets.mopeka.readings.LEVEL_PCT' },
       TEMP_C: { labelKey: 'settings:integrations.presets.mopeka.readings.TEMP_C' },

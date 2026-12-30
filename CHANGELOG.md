@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Browser sign-in moves to database-backed sessions. Everyone signs in once after updating; old JWT cookies are not accepted. The user-created widget API keys (`X-API-Key`) and the LiveLink/webhook credentials are unchanged. Scripts that call the API with the login `access_token` or `Authorization: Bearer` can no longer use them: the rest of the API now needs a signed-in session cookie, and widget API keys only cover the widget endpoints.
 
-Migrations 172 and 173 are FATAL: startup stops if the session or two-factor schema cannot be applied. Migrations 176 and 177 are FATAL too: startup stops if the inspection reminder columns cannot be added. Migrations 178 and 179 are FATAL as well: startup stops if the tank ethanol column or the fill-up fuels table cannot be added. The first-release `secret.key` file is no longer read; the settings encryption key (`settings.key`) still protects other secrets and now also protects TOTP secrets, so keep it with backups.
+Migrations 172 and 173 are FATAL: startup stops if the session or two-factor schema cannot be applied. Migrations 176 and 177 are FATAL too: startup stops if the inspection reminder columns cannot be added. Migrations 178 and 179 are FATAL as well: startup stops if the tank ethanol column or the fill-up fuels table cannot be added. So are migrations 180 and 181: startup stops if the LiveLink Critical (high) alert line or the tank contents column cannot be added, or if the alert state column cannot be widened on PostgreSQL. The first-release `secret.key` file is no longer read; the settings encryption key (`settings.key`) still protects other secrets and now also protects TOTP secrets, so keep it with backups.
 
 ### Added
 - The theme switcher has a System option that follows your device’s light or dark appearance automatically, including changes while the app is open. Existing theme preferences are unchanged.
@@ -25,6 +25,7 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - Fill-ups on a flex fuel vehicle can record the tank ethanol %, with a LiveLink suggestion in the fuel form and a one-tap LiveLink chip in the fill-up list.
 - The Analytics page shows fuel economy by ethanol blend.
 - A fill-up on a flex fuel vehicle can hold two or three fuels, each with its own volume, price and pump ethanol %.
+- LiveLink tank sensors can be set to propane, fresh, grey or black water; holding tanks warn when they're getting full.
 
 ### Changed
 - Existing Portuguese vehicles have their inspection reminders recomputed: cars past age 8 move to yearly, pickups and vans to a first inspection at 2 years, and motorcycles lose their schedule.
@@ -41,6 +42,7 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - Settings-key rotation now re-encrypts TOTP secrets too, so following the rotation steps does not make local two-factor authentication unreadable. The secrets warning in Settings names accounts whose two-factor secret can't be decrypted.
 - Switching sign-in to local, or turning SSO off or blanking its issuer or client ID in local sign-in, is refused while no active admin has a password. In local sign-in with SSO off or not set up, the last active admin with a password can't be demoted, disabled or deleted. The admin who changes SSO's issuer or client ID stays signed in, so a typo can still be fixed.
 - CSV export schema version 10 and JSON export schema version 11 carry the tank ethanol % and a fill-up's fuels. Older files still import.
+- Topic discovery answers 503, not 409, when MQTT isn't set up.
 
 ### Fixed
 - A document read by a vision model on your network only goes to an address checked as local when it's sent, and names like `ollama` or `nas.local` are looked up instead of trusted.
@@ -104,6 +106,7 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - A setting changed while signed in, like Number Format, now reaches your other open tabs without a reload.
 - A theme change reaches your other open tabs too, signed in or not.
 - The audit log line escapes control characters in usernames and resource ids, so a crafted value can't add a fake line to the server log.
+- Adding a tank sensor no longer saves before its other readings are found.
 
 ## [3.12.1] - 2026-12-15
 

@@ -7,6 +7,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import type { IntegrationTab, LiveLinkDevice } from '@/types/livelink'
+import type { PresetInfo } from '@/types/livelinkTopicMap'
 import { toast } from 'sonner'
 import { Drawer } from '@/components/ui'
 
@@ -36,9 +37,10 @@ vi.mock('@/services/vehicleService', () => ({
 }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }))
 // Once a sensor's readings land, the reading list reads units and the 12h/24h
-// choice off the signed-in user. Nobody's signed in here.
+// choice off the signed-in user. Nobody's signed in here: sign-in is off, so
+// the one person using it may change a tank's contents.
 vi.mock('@/contexts/AuthContext', () => ({
-  useAuth: () => ({ user: null, isAuthenticated: false, defaultUnitPrefs: null }),
+  useAuth: () => ({ user: null, isAuthenticated: false, defaultUnitPrefs: null, isAdmin: false, authMode: 'none' }),
 }))
 
 import DeviceTable from '../DeviceTable'
@@ -255,14 +257,28 @@ describe('TopicMapEditor names', () => {
 describe('SensorBlock names', () => {
   it('says whose mappings the toggle shows, and whether they are shown', async () => {
     svc.listTopicMaps.mockResolvedValue([])
-    const sensor = { ...wican('mopeka-t1', 'Front tank'), kind: 'generic_mqtt' } as unknown as LiveLinkDevice
-    render(<SensorBlock device={sensor} vehicles={[]} onChanged={vi.fn()} />, { wrapper: withConfirm })
+    const sensor = {
+      ...wican('mopeka-t1', 'Front tank'),
+      kind: 'generic_mqtt',
+      tank_contents: 'propane',
+    } as unknown as LiveLinkDevice
+    const preset = {
+      name: 'mopeka',
+      title: 'Mopeka',
+      description: 'Mopeka Pro Check tank sensors.',
+      kind: 'generic_mqtt',
+      readings: [],
+      contents: ['propane', 'grey_water'],
+      default_contents: 'propane',
+    } satisfies PresetInfo
+    render(<SensorBlock device={sensor} preset={preset} vehicles={[]} onChanged={vi.fn()} />, { wrapper: withConfirm })
 
     const toggle = screen.getByRole('button', { name: 'Advanced: topic mappings for Front tank' })
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     fireEvent.click(toggle)
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
     expect(screen.getByRole('combobox', { name: 'Vehicle for Front tank' })).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Contents of Front tank' })).toBeInTheDocument()
     // Its readings and mappings both come back empty, which shows nothing new
     // for an unlinked sensor. Let them land inside act.
     await act(async () => {})

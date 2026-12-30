@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, BeforeValidator, Field, field_validator
 
+from app.constants.livelink_vocab import AlertLine, TankContents
 from app.models.livelink_parameter import (
     CATEGORY_MAX_LENGTH,
     DISPLAY_NAME_MAX_LENGTH,
@@ -34,6 +35,15 @@ LenientECUStatus = Annotated[
     ECUStatusType,
     BeforeValidator(lenient_reader(ECUStatusType, fallback="unknown")),
     LenientVocab("unknown"),
+]
+# livelink_devices.tank_contents has no CHECK. The routes already serve an
+# unknown value as the preset's default (`effective_contents`); this keeps one
+# that slips past them from 500ing the device list. Logged under the stored
+# model, as `effective_contents` logs it, so one bad value is one line.
+LenientTankContents = Annotated[
+    TankContents | None,
+    BeforeValidator(lenient_reader(TankContents, logged_as="LiveLinkDevice")),
+    LenientVocab(None),
 ]
 
 # =============================================================================
@@ -159,8 +169,20 @@ class LiveLinkDeviceUpdate(BaseModel):
         ),
     )
 
-    # NOT NULL column: omitted keeps the stored value, null is a 422.
-    _no_null = reject_null("enabled")
+    tank_contents: TankContents | None = Field(
+        default=None,
+        description=(
+            "What a preset sensor's tank holds. Admin only, since it can reset the "
+            "level's alert lines: between a supply (propane, fresh water) and a "
+            "holding tank (grey, black water) they go back to that kind's defaults. "
+            "Omitted leaves it as it is; null, or a device whose preset has no "
+            "contents, is a 422."
+        ),
+    )
+
+    # Omitted keeps the stored value, null is a 422: `enabled` is a NOT NULL
+    # column, and a tank always holds something.
+    _no_null = reject_null("enabled", "tank_contents")
 
     @field_validator("vin", mode="before")
     @classmethod
@@ -223,6 +245,16 @@ class LiveLinkDeviceResponse(LiveLinkDeviceBase):
         description=(
             "The preset that created this device, if any. A preset device's tab "
             "is named by its preset, and its mappings are the preset's, not hand-made."
+        ),
+    )
+    #: Computed per response like `online`: what the sensor's tank holds as the
+    #: server takes it, so a sensor from before contents reads as propane.
+    tank_contents: LenientTankContents = Field(
+        default=None,
+        description=(
+            "What a preset sensor's tank holds, which picks its level's alert lines. "
+            "A sensor stored with none, or with a value this version doesn't know, "
+            "reads as its preset's default. Null for a device with no contents."
         ),
     )
     enabled: bool
@@ -338,7 +370,7 @@ class LiveLinkParameterUpdate(BaseModel):
     icon: str | None = Field(
         default=None, max_length=ICON_MAX_LENGTH, description="Icon identifier for frontend"
     )
-    # The three alert lines: an explicit null switches a line off, an omitted
+    # The four alert lines: an explicit null switches a line off, an omitted
     # field leaves it as it is. Not NaN or infinity: NaN is a line no value
     # ever crosses. Lines are compared in the stored unit, so they're in it too.
     warning_min: float | None = Field(
@@ -366,6 +398,15 @@ class LiveLinkParameterUpdate(BaseModel):
         ),
         allow_inf_nan=False,
     )
+    critical_max: float | None = Field(
+        default=None,
+        description=(
+            "Urgent alert if value exceeds; must sit above warning_max. In the "
+            "reading's canonical metric unit (°C, km/h, kPa, km); a raw-unit "
+            "reading in its own unit"
+        ),
+        allow_inf_nan=False,
+    )
     display_order: int | None = Field(default=None, description="Gauge display order", ge=0)
     show_on_dashboard: bool | None = Field(default=None, description="Show in live gauges")
     archive_only: bool | None = Field(default=None, description="Hide from default views")
@@ -388,6 +429,7 @@ class LiveLinkParameterResponse(LiveLinkParameterBase):
     warning_min: float | None
     critical_min: float | None
     warning_max: float | None
+    critical_max: float | None
     display_order: int
     show_on_dashboard: bool
     archive_only: bool
@@ -564,13 +606,20 @@ class DeviceReading(BaseModel):
         default=None, description="The top of the scale for an 'of_max' reading"
     )
     warning_min: float | None = Field(default=None, description="The low alert line, if set")
-    critical_min: float | None = Field(default=None, description="The critical alert line, if set")
-    alert_lines: list[Literal["low", "critical"]] = Field(
+    critical_min: float | None = Field(
+        default=None, description="The critical alert line below low, if set"
+    )
+    warning_max: float | None = Field(default=None, description="The high alert line, if set")
+    critical_max: float | None = Field(
+        default=None, description="The critical alert line above high, if set"
+    )
+    alert_lines: list[AlertLine] = Field(
         default_factory=list,
         description=(
             "The alert lines Settings offers for this reading: a preset sensor's "
-            "tank level offers low and critical, its battery low. Empty for "
-            "anything else."
+            "tank level offers low and critical for a supply (propane, fresh "
+            "water) or high and critical_high for a holding tank (grey, black "
+            "water), its battery low. Empty for anything else."
         ),
     )
 
