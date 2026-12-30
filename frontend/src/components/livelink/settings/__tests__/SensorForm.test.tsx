@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import type { PresetInfo } from '@/types/livelinkTopicMap'
 
 const discoverTopics = vi.fn()
@@ -44,6 +44,14 @@ const LEVEL = 'mygarage/rv/propane/tank1/level_percent'
 // Mopeka's reading labels are looked up by suffix; the mock hands keys back.
 const TEMPERATURE = 'settings:integrations.presets.mopeka.readings.TEMP_C'
 const BATTERY = 'settings:integrations.presets.mopeka.readings.SENSOR_BATT_PCT'
+const HEARD_TEMPERATURE = 'mygarage/rv/propane/tank1/temperature_c'
+const HEARD_BATTERY = 'mygarage/rv/propane/tank1/battery_percent'
+/** A listen that heard the level and both other readings. */
+const HEARD = [
+  { topic: LEVEL, sample: '71' },
+  { topic: HEARD_TEMPERATURE, sample: '36' },
+  { topic: HEARD_BATTERY, sample: '88' },
+]
 
 /** What axios rejects with, as far as getActionErrorMessage reads it. */
 const httpError = (status: number, detail: string): Error =>
@@ -173,23 +181,87 @@ describe('SensorForm', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('already mapped by device rvgateway')
   })
 
-  it('can add while it is still listening', async () => {
-    // Someone who typed every topic has nothing to wait for.
-    discoverTopics.mockReturnValue(new Promise(() => {}))
+  it('waits for the listen before it adds', async () => {
+    // Tapping Add is what blurs the level field, so the listen starts on the
+    // way to the click. That tap used to save the level and nothing else.
+    let finish: (v: unknown) => void = () => {}
+    discoverTopics.mockReturnValue(new Promise((resolve) => (finish = resolve)))
     renderForm()
     fireEvent.change(screen.getByLabelText('integrations.sensorName *'), { target: { value: 'Front tank' } })
-    enterLevel()
-    expect(await screen.findByText('integrations.listeningForReadings')).toBeInTheDocument()
+    const add = screen.getByRole('button', { name: 'integrations.addSensor' })
 
-    fireEvent.click(screen.getByRole('button', { name: 'integrations.addSensor' }))
+    enterLevel()
+    fireEvent.click(add)
+
+    expect(applyPreset).not.toHaveBeenCalled()
+    expect(add).toBeDisabled()
+    expect(screen.getByText('integrations.listeningForReadings')).toBeInTheDocument()
+
+    finish(HEARD)
+    await screen.findByDisplayValue(HEARD_TEMPERATURE)
+    await waitFor(() => expect(add).toBeEnabled())
+    fireEvent.click(add)
 
     await waitFor(() =>
       expect(applyPreset).toHaveBeenCalledWith('mopeka', {
         label: 'Front tank',
         vin: null,
-        topics: { LEVEL_PCT: LEVEL },
+        topics: { LEVEL_PCT: LEVEL, TEMP_C: HEARD_TEMPERATURE, SENSOR_BATT_PCT: HEARD_BATTERY },
       }),
     )
+    expect(applyPreset).toHaveBeenCalledTimes(1)
+  })
+
+  it('refuses a click that lands before the blur has rendered', () => {
+    // In a browser the blur renders in a microtask, before the click arrives, so
+    // the tap meets a disabled button. One act() holds that render back, so the
+    // click runs submit() on the old closure and only its own guard stops it.
+    discoverTopics.mockReturnValue(new Promise(() => {}))
+    renderForm()
+    fireEvent.change(screen.getByLabelText('integrations.sensorName *'), { target: { value: 'Front tank' } })
+    const field = screen.getByLabelText('integrations.levelTopic *')
+    fireEvent.change(field, { target: { value: LEVEL } })
+    const add = screen.getByRole('button', { name: 'integrations.addSensor' })
+    expect(add).toBeEnabled()
+
+    act(() => {
+      fireEvent.blur(field)
+      fireEvent.click(add)
+    })
+
+    expect(discoverTopics).toHaveBeenCalledTimes(1)
+    expect(applyPreset).not.toHaveBeenCalled()
+    expect(add).toBeDisabled()
+  })
+
+  it('starts the listen, rather than adding, on a click that never left the level field', async () => {
+    // A screen reader's or a script's click doesn't move focus, so no blur
+    // ever started the listen.
+    let finish: (v: unknown) => void = () => {}
+    discoverTopics.mockReturnValue(new Promise((resolve) => (finish = resolve)))
+    renderForm()
+    fireEvent.change(screen.getByLabelText('integrations.sensorName *'), { target: { value: 'Front tank' } })
+    fireEvent.change(screen.getByLabelText('integrations.levelTopic *'), { target: { value: LEVEL } })
+    const add = screen.getByRole('button', { name: 'integrations.addSensor' })
+
+    fireEvent.click(add)
+
+    expect(applyPreset).not.toHaveBeenCalled()
+    expect(discoverTopics).toHaveBeenCalledWith('mygarage/rv/propane/tank1/#', 5)
+    expect(add).toBeDisabled()
+    expect(screen.getByText('integrations.listeningForReadings')).toBeInTheDocument()
+
+    finish(HEARD)
+    await screen.findByDisplayValue(HEARD_TEMPERATURE)
+    await waitFor(() => expect(add).toBeEnabled())
+    fireEvent.click(add)
+
+    await waitFor(() =>
+      expect(applyPreset).toHaveBeenCalledWith('mopeka', expect.objectContaining({
+        topics: { LEVEL_PCT: LEVEL, TEMP_C: HEARD_TEMPERATURE, SENSOR_BATT_PCT: HEARD_BATTERY },
+      })),
+    )
+    expect(discoverTopics).toHaveBeenCalledTimes(1)
   })
 
   it('listens again only when the level topic changed', async () => {

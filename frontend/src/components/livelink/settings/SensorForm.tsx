@@ -25,8 +25,8 @@ import { discoveryFilter, suggestTopics } from './suggestTopics'
  * back to the reference names. A field the operator has typed in is never
  * overwritten by a later suggestion, and an empty field is simply not mapped.
  *
- * Adding does not wait for the listen: the suggestions are a convenience, and
- * someone who has typed every topic has nothing to wait for.
+ * Adding waits for the listen. Tapping Add is usually what blurs the level
+ * field, so without the wait that tap saved the level and nothing else.
  */
 
 interface Props {
@@ -65,6 +65,9 @@ export default function SensorForm({ preset, vehicles, onCreated, onCancel }: Pr
   const listenedFor = useRef<string | null>(null)
   const listens = useRef(0)
   const [listening, setListening] = useState(false)
+  // Mirrors `listening` for submit(), which can run on a closure from before
+  // the blur's update rendered.
+  const running = useRef(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -74,6 +77,7 @@ export default function SensorForm({ preset, vehicles, onCreated, onCancel }: Pr
     if (!filter || hasWildcard(levelTopic) || levelTopic === listenedFor.current) return
     listenedFor.current = levelTopic
     const run = ++listens.current
+    running.current = true
     setListening(true)
     let heard: string[]
     try {
@@ -84,6 +88,7 @@ export default function SensorForm({ preset, vehicles, onCreated, onCancel }: Pr
       heard = []
     }
     if (run !== listens.current) return
+    running.current = false
     setListening(false)
     const suggested = suggestTopics(levelTopic, preset.readings, heard)
     setTopics((current) => {
@@ -109,9 +114,13 @@ export default function SensorForm({ preset, vehicles, onCreated, onCancel }: Pr
   // One topic carries one reading; the server refuses a repeat too, but by
   // then the operator has lost which two fields it meant.
   const repeated = new Set(Object.values(chosen)).size !== Object.keys(chosen).length
-  const ready = label.trim() !== '' && level.trim() !== '' && !wildcard && !repeated && !busy
+  const ready = label.trim() !== '' && level.trim() !== '' && !wildcard && !repeated && !busy && !listening
 
   const submit = async (): Promise<void> => {
+    // A click that never blurred the level field (a screen reader's, say) starts
+    // the listen here. Either way, a listen still running means no save yet.
+    void suggest()
+    if (running.current) return
     setError(null)
     setBusy(true)
     try {
