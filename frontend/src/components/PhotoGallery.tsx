@@ -259,7 +259,8 @@ function PhotoGallery({ vin, onAddClick }: PhotoGalleryProps) {
                     }}
                   />
 
-                  <div className="absolute inset-0 bg-black/0 group-hover:bg-black/50 transition-all flex items-center justify-center gap-2 opacity-0 group-hover:opacity-100">
+                  {/* A touch screen can't hover, so there the buttons always show, in the corner. */}
+                  <div className="absolute inset-0 bg-black/0 group-hover:bg-black/50 transition-all flex items-center justify-center gap-2 opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:items-end [@media(hover:none)]:justify-end [@media(hover:none)]:p-2 [@media(hover:none)]:opacity-100">
                     {!photo.is_main && (
                       <IconButton
                         icon={Star}

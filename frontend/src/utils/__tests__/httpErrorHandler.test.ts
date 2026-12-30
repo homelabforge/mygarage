@@ -238,6 +238,17 @@ describe('getActionErrorMessage on 401 and 403', () => {
   })
 })
 
+describe('getActionErrorMessage on a 413', () => {
+  it('shows the size limit the backend names', () => {
+    const tooLarge = {
+      isAxiosError: true,
+      message: 'Request failed with status code 413',
+      response: { status: 413, data: { detail: 'File size exceeds maximum of 10.0MB' } },
+    }
+    expect(getActionErrorMessage(tooLarge, 'upload the photo')).toBe('File size exceeds maximum of 10.0MB')
+  })
+})
+
 // slowapi's limit and the two-factor lock both answer 429. Before this, both
 // read "Failed to sign in. An error occurred." and the lock looked broken.
 describe('a 429', () => {

@@ -78,6 +78,9 @@ interface VehicleWizardProps {
   onSuccess?: (vin: string) => void
 }
 
+/** The server's photo limit (`max_upload_size_mb`), the same one PhotoUpload checks. */
+const MAX_PHOTO_BYTES = 10 * 1024 * 1024
+
 export default function VehicleWizard({ onClose, onSuccess }: VehicleWizardProps) {
   const { t } = useTranslation('vehicles')
   const { formatCurrency } = useCurrencyPreference()
@@ -137,6 +140,7 @@ export default function VehicleWizard({ onClose, onSuccess }: VehicleWizardProps
   const [chassisFromCertificate, setChassisFromCertificate] = useState(false)
   const noVin = identifyMode === 'no_vin'
   const [photoFiles, setPhotoFiles] = useState<File[]>([])
+  const [photoError, setPhotoError] = useState<string | null>(null)
   // A registration certificate read on step 1 (#211): its file is filed on
   // the vehicle after creation, its taxes are offered on the review step,
   // and the fields the form does not edit ride along in the create payload.
@@ -276,7 +280,15 @@ export default function VehicleWizard({ onClose, onSuccess }: VehicleWizardProps
   // Handle photo selection
   const handlePhotoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files) {
-      setPhotoFiles(Array.from(e.target.files))
+      const picked = Array.from(e.target.files)
+      const tooLarge = picked.filter((file) => file.size > MAX_PHOTO_BYTES)
+      // Said here, before the vehicle is created, not after the upload fails.
+      setPhotoError(
+        tooLarge.length > 0
+          ? `${tooLarge.map((file) => file.name).join(', ')}: ${t('photoUpload.errorTooLarge')}`
+          : null,
+      )
+      setPhotoFiles(picked.filter((file) => file.size <= MAX_PHOTO_BYTES))
     }
   }
 
@@ -383,14 +395,26 @@ export default function VehicleWizard({ onClose, onSuccess }: VehicleWizardProps
       if (photoFiles.length > 0) {
         let firstPhotoFilename: string | null = null
         for (const file of photoFiles) {
-          const uploadResponse = await vehicleService.uploadPhoto(createdVehicle.vin, file)
-          if (!firstPhotoFilename) {
-            firstPhotoFilename = uploadResponse.filename
+          // The vehicle exists by now, so a photo that fails is a toast. Failing
+          // the wizard instead would have the next try create the vehicle twice.
+          try {
+            const uploadResponse = await vehicleService.uploadPhoto(createdVehicle.vin, file)
+            if (!firstPhotoFilename) {
+              firstPhotoFilename = uploadResponse.filename
+            }
+          } catch (uploadError: unknown) {
+            toast.error(getActionErrorMessage(uploadError, t('photoUpload.uploadAction')), {
+              description: file.name,
+            })
           }
         }
         // Set the first uploaded photo as the main photo
         if (firstPhotoFilename) {
-          await vehicleService.setMainPhoto(createdVehicle.vin, firstPhotoFilename)
+          try {
+            await vehicleService.setMainPhoto(createdVehicle.vin, firstPhotoFilename)
+          } catch (mainError: unknown) {
+            toast.error(getActionErrorMessage(mainError, t('photoGallery.misc.setMainAction')))
+          }
         }
       }
 
@@ -937,7 +961,7 @@ export default function VehicleWizard({ onClose, onSuccess }: VehicleWizardProps
               <input
                 id="wizard-photos"
                 type="file"
-                accept="image/*"
+                accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"
                 multiple
                 onChange={handlePhotoChange}
                 className="w-full bg-surface border border-border rounded-control px-4 py-2 text-text focus:outline-none focus:border-(--accent-solid) file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-(--accent-solid) file:text-(--accent-on-solid) file:cursor-pointer"
@@ -945,6 +969,11 @@ export default function VehicleWizard({ onClose, onSuccess }: VehicleWizardProps
               <p className="text-sm text-text-mute mt-2">
                 {t('wizard.misc.photoUploadHelp')}
               </p>
+              {photoError && (
+                <p role="alert" className="text-sm text-danger mt-2">
+                  {photoError}
+                </p>
+              )}
             </div>
 
             {photoFiles.length > 0 && (

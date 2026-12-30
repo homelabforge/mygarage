@@ -573,6 +573,56 @@ describe('VehicleWizard: No VIN (#226)', () => {
     expect(vehicleService.setMainPhoto).toHaveBeenCalledWith(Q_KEY, 'a.jpg')
   })
 
+  async function toPhotoStep(): Promise<HTMLElement> {
+    chooseNoVin()
+    fireEvent.change(screen.getByLabelText(/^identifier\.valueLabel/), { target: { value: 'BX23S-1' } })
+    fireEvent.click(screen.getByRole('button', { name: 'wizard.next' }))
+    fireEvent.change(await screen.findByLabelText(/^wizard\.nickname/), { target: { value: 'Kubota' } })
+    fireEvent.click(screen.getByRole('button', { name: 'wizard.next' }))
+    return screen.findByLabelText('wizard.misc.uploadPhotos')
+  }
+
+  it('says a photo is over the size limit when it is picked, and leaves only that one out', async () => {
+    render(<VehicleWizard onClose={vi.fn()} />)
+    const input = await toPhotoStep()
+    const big = new File(['x'], 'big.png', { type: 'image/png' })
+    Object.defineProperty(big, 'size', { value: 10 * 1024 * 1024 + 1 })
+    const exact = new File(['x'], 'exact.png', { type: 'image/png' })
+    Object.defineProperty(exact, 'size', { value: 10 * 1024 * 1024 })
+
+    fireEvent.change(input, { target: { files: [big, exact] } })
+    expect(screen.getByRole('alert')).toHaveTextContent('big.png: photoUpload.errorTooLarge')
+    expect(screen.getAllByText('wizard.misc.photoFileEntry')).toHaveLength(1)
+
+    fireEvent.change(input, { target: { files: [exact] } })
+    expect(screen.queryByText(/photoUpload\.errorTooLarge/)).not.toBeInTheDocument()
+  })
+
+  it('a photo the server refuses is a toast with its reason, and the vehicle still opens', async () => {
+    const toastError = vi.spyOn(toast, 'error')
+    vi.mocked(vehicleService.create).mockResolvedValue({ vin: Q_KEY } as never)
+    vi.mocked(vehicleService.uploadPhoto)
+      .mockRejectedValueOnce({
+        isAxiosError: true,
+        message: 'Request failed with status code 413',
+        response: { status: 413, data: { detail: 'File size exceeds maximum of 10.0MB' } },
+      })
+      .mockResolvedValueOnce({ filename: 'b.jpg' } as never)
+    vi.mocked(vehicleService.setMainPhoto).mockResolvedValue({} as never)
+    const onSuccess = vi.fn()
+    render(<VehicleWizard onClose={vi.fn()} onSuccess={onSuccess} />)
+    const input = await toPhotoStep()
+    const files = ['a.jpg', 'b.jpg'].map((name) => new File(['x'], name, { type: 'image/jpeg' }))
+    fireEvent.change(input, { target: { files } })
+    fireEvent.click(screen.getByRole('button', { name: 'wizard.next' }))
+    fireEvent.click(await screen.findByRole('button', { name: /wizard\.misc\.createVehicle/ }))
+
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledWith(Q_KEY))
+    expect(toastError).toHaveBeenCalledWith('File size exceeds maximum of 10.0MB', { description: 'a.jpg' })
+    expect(vehicleService.create).toHaveBeenCalledTimes(1)
+    expect(vehicleService.setMainPhoto).toHaveBeenCalledWith(Q_KEY, 'b.jpg')
+  })
+
   it('sends a null identifier for "none"', async () => {
     vi.mocked(vehicleService.create).mockResolvedValue({ vin: Q_KEY } as never)
     render(<VehicleWizard onClose={vi.fn()} onSuccess={vi.fn()} />)

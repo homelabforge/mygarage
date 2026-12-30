@@ -325,10 +325,10 @@ export function actionErrorMessage(parsed: ParsedApiError, action: string): stri
   // A backend detail is shown verbatim for these: a 404's "Vehicle not found"
   // beats the generic template, and login's "Incorrect username or password"
   // (401) or "User account is inactive" (403) must not read as "session
-  // expired" on a typo. A 429 with a detail is the two-factor lock or AutoRef's
+  // expired" on a typo. A 413's says what the size limit is. A 429 with a detail is the two-factor lock or AutoRef's
   // quota (the limiter's own has none by now), and "An error occurred" made a
   // locked account look broken.
-  if ([400, 401, 403, 404, 422, 429].includes(parsed.status) && parsed.detail) {
+  if ([400, 401, 403, 404, 413, 422, 429].includes(parsed.status) && parsed.detail) {
     return parsed.detail
   }
 
