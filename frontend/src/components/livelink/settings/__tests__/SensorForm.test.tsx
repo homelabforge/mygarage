@@ -532,6 +532,25 @@ describe('SensorForm, when the server is already listening', () => {
     expect(discoverTopics).toHaveBeenCalledTimes(1)
   })
 
+  it.each([
+    ['MQTT that is off (503)', () => httpError(503, 'MQTT is off; turn it on in the Mosquitto settings')],
+    ['a broker that refuses (502)', () => httpError(502, 'MQTT broker: [code:5] Connection refused')],
+  ])('guesses at once, with no retry, for %s', async (_what, failure) => {
+    // Only a 409 clears by itself. These don't, so waiting would only hold Add off.
+    discoverTopics.mockRejectedValue(failure())
+    renderForm()
+    nameIt()
+    const add = screen.getByRole('button', { name: 'integrations.addSensor' })
+
+    enterLevel()
+    await settle()
+
+    expect(screen.getByLabelText(TEMPERATURE)).toHaveValue(HEARD_TEMPERATURE)
+    expect(add).toBeEnabled()
+    await waitOut()
+    expect(discoverTopics).toHaveBeenCalledTimes(1)
+  })
+
   it("doesn't retry a broker that's down, and Add listens once more before it saves the guesses", async () => {
     discoverTopics.mockRejectedValue(new Error('no broker'))
     renderForm()

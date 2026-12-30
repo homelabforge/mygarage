@@ -109,9 +109,10 @@ export default function SensorForm({ preset, vehicles, onCreated, onCancel }: Pr
     }
     if (run !== listens.current) return
     if (heard === null) {
-      // No broker, a timeout, or still busy: guess from the reference names,
-      // which the operator can edit. Forget the level so the next blur or Add
-      // listens for real, but not after Add's own try, or Add could never save.
+      // No broker, MQTT not set up, a timeout, or still busy: guess from the
+      // reference names, which the operator can edit. Forget the level so the
+      // next blur or Add listens for real, but not after Add's own try, or Add
+      // could never save.
       if (!forAdd) listenedFor.current = null
       heard = []
     }

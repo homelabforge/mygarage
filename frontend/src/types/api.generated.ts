@@ -3490,9 +3490,10 @@ export interface paths {
          * Discover Topics
          * @description Listen briefly and report what the broker is publishing.
          *
-         *     409 when a run is already going or MQTT can't connect as configured (off,
-         *     no broker host), 502 with the broker's message when it refuses or can't be
-         *     reached.
+         *     409 when a run is already going, which clears once it ends, so a caller
+         *     can wait and ask again. 503 when MQTT can't connect as configured (off, no
+         *     broker host, a password it can't read), which asking again won't fix. 502
+         *     with the broker's message when it refuses or can't be reached.
          */
         post: operations["discover_topics_api_livelink_topic_discovery_post"];
         delete?: never;

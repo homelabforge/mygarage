@@ -1773,9 +1773,10 @@ async def discover_topics(
 ) -> list[dict[str, str]]:
     """Listen briefly and report what the broker is publishing.
 
-    409 when a run is already going or MQTT can't connect as configured (off,
-    no broker host), 502 with the broker's message when it refuses or can't be
-    reached.
+    409 when a run is already going, which clears once it ends, so a caller
+    can wait and ask again. 503 when MQTT can't connect as configured (off, no
+    broker host, a password it can't read), which asking again won't fix. 502
+    with the broker's message when it refuses or can't be reached.
     """
     import aiomqtt
 
@@ -1783,7 +1784,10 @@ async def discover_topics(
         return await mqtt_subscriber.discover_topics(
             prefix=body.prefix, seconds=min(body.seconds, 60)
         )
-    except (RuntimeError, MqttNotConfiguredError) as exc:
+    except MqttNotConfiguredError as exc:
+        # Not a 409: the add-sensor form retries a 409, and this one won't clear.
+        raise HTTPException(503, str(exc)) from exc
+    except RuntimeError as exc:
         raise HTTPException(409, str(exc)) from exc
     except aiomqtt.MqttError as exc:
         raise HTTPException(502, f"MQTT broker: {exc}") from exc

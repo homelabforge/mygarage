@@ -90,7 +90,9 @@ async def test_a_concurrent_sniff_is_refused(client, auth_headers):
         new=AsyncMock(side_effect=RuntimeError("A discovery run is already in progress")),
     ):
         resp = await client.post(URL, json={"prefix": "a/#"}, headers=auth_headers)
+    # A 409 is the one the add-sensor form waits out and retries.
     assert resp.status_code == 409
+    assert resp.json()["detail"] == "A discovery run is already in progress"
 
 
 @pytest.mark.asyncio
@@ -146,32 +148,35 @@ def subscriber_db(test_sessionmaker):
 
 
 @pytest.mark.asyncio
-async def test_discovery_with_mqtt_off_is_409_saying_so(
+async def test_discovery_with_mqtt_off_is_503_saying_so(
     client, auth_headers, db_session, keep_rows, subscriber_db
 ):
-    """It used to answer 200 with no topics, which reads as "nothing is publishing"."""
+    """It used to answer 200 with no topics, which reads as "nothing is publishing".
+
+    503, not 409: the add-sensor form retries a 409, and asking again won't
+    turn MQTT on."""
     await seed_rows(db_session, keep_rows, {**_MQTT, "livelink_mqtt_enabled": "false"})
 
     resp = await client.post(URL, json={"prefix": "a/#", "seconds": 1}, headers=auth_headers)
 
-    assert resp.status_code == 409, resp.text
+    assert resp.status_code == 503, resp.text
     assert "MQTT is off" in resp.json()["detail"]
 
 
 @pytest.mark.asyncio
-async def test_discovery_with_no_broker_host_is_409_saying_so(
+async def test_discovery_with_no_broker_host_is_503_saying_so(
     client, auth_headers, db_session, keep_rows, subscriber_db
 ):
     await seed_rows(db_session, keep_rows, {**_MQTT, "livelink_mqtt_broker_host": ""})
 
     resp = await client.post(URL, json={"prefix": "a/#", "seconds": 1}, headers=auth_headers)
 
-    assert resp.status_code == 409, resp.text
+    assert resp.status_code == 503, resp.text
     assert "broker host" in resp.json()["detail"]
 
 
 @pytest.mark.asyncio
-async def test_discovery_with_an_unreadable_password_is_409_saying_so(
+async def test_discovery_with_an_unreadable_password_is_503_saying_so(
     client, auth_headers, db_session, keep_rows, subscriber_db
 ):
     """Optional credential, so None would mean "connect anonymously". It stops
@@ -187,7 +192,7 @@ async def test_discovery_with_an_unreadable_password_is_409_saying_so(
     with patch("aiomqtt.Client") as mqtt_client:
         resp = await client.post(URL, json={"prefix": "a/#", "seconds": 1}, headers=auth_headers)
 
-    assert resp.status_code == 409, resp.text
+    assert resp.status_code == 503, resp.text
     assert reenter_message("MQTT password") in resp.json()["detail"]
     mqtt_client.assert_not_called()
 
