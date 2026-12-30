@@ -119,9 +119,14 @@ describe('SettingsFilesTab: the upload limits', () => {
     serve([])
     renderTab()
 
-    expect(
-      await screen.findByText('files.limitsEnvHint|MYGARAGE_MAX_UPLOAD_SIZE_MB|MYGARAGE_MAX_DOCUMENT_SIZE_MB'),
-    ).toBeInTheDocument()
+    // Each name is its own mono chip, so it reads as a setting name and not an unfilled placeholder.
+    const upload = await screen.findByText('MYGARAGE_MAX_UPLOAD_SIZE_MB')
+    const documents = screen.getByText('MYGARAGE_MAX_DOCUMENT_SIZE_MB')
+    expect(upload.className).toContain('font-mono')
+    expect(documents.className).toContain('font-mono')
+    expect(upload.closest('p')).toHaveTextContent(
+      'files.limitsEnvHint|MYGARAGE_MAX_UPLOAD_SIZE_MB|MYGARAGE_MAX_DOCUMENT_SIZE_MB',
+    )
   })
 
   it('shows the four storage directories the server reports', async () => {

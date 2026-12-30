@@ -308,7 +308,7 @@
     "kindAttachments": "Attachments",
     "kindDocuments": "Documents",
     "sizeMb": "{{size}} MB",
-    "limitsEnvHint": "Photo and attachment sizes come from {{uploadVar}}, document sizes from {{documentVar}}. Change them in the server's environment and restart MyGarage.",
+    "limitsEnvHint": "To change these limits, set {{uploadVar}} (photos and attachments) or {{documentVar}} (documents) in the server's environment, then restart MyGarage.",
     "storageInfo": "Storage Information",
     "dataDirectory": "Data Directory",
     "photosDirectory": "Photos Directory",

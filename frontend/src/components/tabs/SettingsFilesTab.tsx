@@ -28,6 +28,24 @@ type UploadKindLimits = components['schemas']['UploadKindLimits']
  */
 const UPLOAD_SIZE_ENV = 'MYGARAGE_MAX_UPLOAD_SIZE_MB'
 const DOCUMENT_SIZE_ENV = 'MYGARAGE_MAX_DOCUMENT_SIZE_MB'
+const ENV_NAME = new RegExp(`(${UPLOAD_SIZE_ENV}|${DOCUMENT_SIZE_ENV})`)
+
+/**
+ * The hint with each env var name in mono. As plain text a name mid-sentence
+ * read like a placeholder nobody filled in. Found in the translated string,
+ * so every language keeps its own word order.
+ */
+function withEnvNames(text: string): React.ReactNode {
+  return text.split(ENV_NAME).map((part, index) =>
+    part === UPLOAD_SIZE_ENV || part === DOCUMENT_SIZE_ENV ? (
+      <Mono key={index} tone="inherit" tabular={false} className="px-1 rounded bg-surface-2 break-all">
+        {part}
+      </Mono>
+    ) : (
+      part
+    ),
+  )
+}
 
 /** A byte limit in MB, to one decimal at most (10 MB, 2.5 MB). */
 function formatMegabytes(bytes: number): string {
@@ -193,7 +211,9 @@ export default function SettingsFilesTab(): React.ReactElement {
                   </table>
                 </div>
                 <p className="mt-2 text-sm text-garage-text-muted">
-                  {t('files.limitsEnvHint', { uploadVar: UPLOAD_SIZE_ENV, documentVar: DOCUMENT_SIZE_ENV })}
+                  {withEnvNames(
+                    t('files.limitsEnvHint', { uploadVar: UPLOAD_SIZE_ENV, documentVar: DOCUMENT_SIZE_ENV }),
+                  )}
                 </p>
               </div>
 
