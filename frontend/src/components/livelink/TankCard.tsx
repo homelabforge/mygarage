@@ -152,13 +152,14 @@ export default function TankCard({ sensor, values, unitFormat }: Props): ReactEl
 
       <div className="flex items-center gap-5">
         {drawsTank ? (
+          // About 30% bigger from sm up. A phone keeps the small one, or the readings beside it truncate.
           <TankGraphic
             level={fill?.value ?? null}
             tone={levelTone(fill, old)}
             shape={shape}
             status={status}
             label={label}
-            className="h-40 w-24 shrink-0"
+            className="h-40 w-24 shrink-0 sm:h-52 sm:w-32"
           />
         ) : null}
 

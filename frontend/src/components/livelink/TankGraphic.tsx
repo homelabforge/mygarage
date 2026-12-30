@@ -1,8 +1,24 @@
-import { useId } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, ReactElement } from 'react'
 
 import { formatAtPrecision } from '@/utils/unitFormat'
 import type { TankTone } from '@/utils/sensorReadings'
+
+import {
+  BODY,
+  OUTLINE_STROKE,
+  STATUS_FIT_START,
+  STATUS_LINE_HEIGHT,
+  bodyMiddle,
+  levelBaseline,
+  nextStatusFit,
+  statusBox,
+  type Box,
+  type StatusFit,
+  type TankShape,
+} from './tankGeometry'
+
+export type { TankShape } from './tankGeometry'
 
 /**
  * A tank filled to its level, in one of two pictures:
@@ -19,8 +35,6 @@ import type { TankTone } from '@/utils/sensorReadings'
  * Drawn from theme tokens, so it reads in both themes.
  */
 
-export type TankShape = 'bottle' | 'holding'
-
 interface Props {
   /** Percent, 0 to 100. Null before the first reading. */
   level: number | null
@@ -28,34 +42,11 @@ interface Props {
   tone: TankTone
   /** Which picture. The bottle unless told otherwise. */
   shape?: TankShape
-  /** A word under the level ("Low") once a line is crossed. Wraps when it's long. */
+  /** A word under the level ("Low") once a line is crossed. Wraps when it's long, shrinks when one word is too wide. */
   status?: string | null
   /** What a screen reader hears, e.g. "Level 72%". */
   label: string
   className?: string
-}
-
-/** Each picture's body, in viewBox units, as a `<rect>` takes it. */
-const BODY = {
-  bottle: { x: 10, y: 34, width: 80, height: 116, rx: 30 },
-  holding: { x: 6, y: 46, width: 88, height: 80, rx: 16 },
-} satisfies Record<TankShape, { x: number; y: number; width: number; height: number; rx: number }>
-
-/**
- * The status under the level. HTML, not an SVG `<text>`: that never wraps, and
- * the svg clips it, so "Устаревшее показание" ran off both sides. The box is
- * the picture's width so a short word sits on one line as it always did, and
- * a long one wraps at its spaces. `anywhere` is for a single word too long
- * for the box, which breaks rather than clipping.
- */
-const STATUS_BOX = { x: 1, width: 98, height: 40 }
-const STATUS_STYLE: CSSProperties = {
-  fontSize: 11,
-  lineHeight: '12px',
-  letterSpacing: 1,
-  textAlign: 'center',
-  whiteSpace: 'normal',
-  overflowWrap: 'anywhere',
 }
 
 const FILL_CLASS: Record<TankTone, string> = {
@@ -101,6 +92,79 @@ function HoldingFittings(): ReactElement {
   )
 }
 
+/**
+ * The status's look at a fit. Size and spacing only: WebKit draws a
+ * foreignObject's HTML in the wrong place under transform, position, opacity
+ * or overflow, so none of those go here.
+ */
+function statusStyle(fit: StatusFit): CSSProperties {
+  return {
+    fontSize: fit.fontSize,
+    lineHeight: STATUS_LINE_HEIGHT,
+    letterSpacing: fit.letterSpacing,
+    textAlign: 'center',
+    whiteSpace: 'normal',
+    overflowWrap: fit.breakAnywhere ? 'anywhere' : 'normal',
+  }
+}
+
+/**
+ * The status under the level. HTML, not an SVG `<text>`, so it wraps. Its box
+ * is the inside of the outline where it sits (`statusBox`): the old one was
+ * the whole picture's width, so "Критический" ran past the bottle's sides.
+ * A long status wraps at its spaces; a word still too wide for the box is
+ * measured after layout and steps down (`nextStatusFit`) before paint.
+ *
+ * It starts over when a web font lands: until then the widths were the
+ * fallback's. The parent keys it on the words, so new words start over too.
+ */
+function StatusText({ box, text }: { box: Box; text: string }): ReactElement {
+  const ref = useRef<HTMLDivElement>(null)
+  const [fit, setFit] = useState<StatusFit>(STATUS_FIT_START)
+
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const next = nextStatusFit(fit, {
+      textWidth: el.scrollWidth,
+      boxWidth: el.clientWidth,
+      textHeight: el.offsetHeight,
+      boxHeight: box.height,
+    })
+    if (next) setFit(next)
+  }, [fit, box.height])
+
+  useEffect(() => {
+    // jsdom has no FontFaceSet.
+    const fonts = document.fonts as FontFaceSet | undefined
+    if (!fonts) return
+    let live = true
+    // A copy, so it re-renders even when the fit is still the start.
+    const restart = (): void => {
+      if (live) setFit({ ...STATUS_FIT_START })
+    }
+    // On ready, not loadingdone: WebKit never fires that for a CSS @font-face.
+    // Once now for a font that landed before this mounted, then after every load.
+    const afterLoad = (): void => {
+      void fonts.ready.then(restart)
+    }
+    afterLoad()
+    fonts.addEventListener('loading', afterLoad)
+    return () => {
+      live = false
+      fonts.removeEventListener('loading', afterLoad)
+    }
+  }, [])
+
+  return (
+    <foreignObject {...box} aria-hidden="true">
+      <div ref={ref} className="text-text font-semibold uppercase" style={statusStyle(fit)}>
+        {text}
+      </div>
+    </foreignObject>
+  )
+}
+
 export default function TankGraphic({
   level,
   tone,
@@ -114,7 +178,7 @@ export default function TankGraphic({
   const holding = shape === 'holding'
   const clamped = level == null ? null : Math.min(100, Math.max(0, level))
   const fillHeight = clamped == null ? 0 : (body.height * clamped) / 100
-  const middle = body.y + body.height / 2
+  const middle = bodyMiddle(shape)
 
   return (
     <svg viewBox="0 0 100 170" role="img" aria-label={label} className={className}>
@@ -152,13 +216,13 @@ export default function TankGraphic({
           opacity="0.5"
         />
       )}
-      <rect {...body} fill="none" className="stroke-text-mute" strokeWidth="2.5" />
+      <rect {...body} fill="none" className="stroke-text-mute" strokeWidth={OUTLINE_STROKE} />
 
       {holding ? null : <BottleFoot />}
 
       <text
         x="50"
-        y={middle + 6}
+        y={levelBaseline(shape)}
         textAnchor="middle"
         className="fill-text font-mono font-bold"
         fontSize="20"
@@ -166,14 +230,7 @@ export default function TankGraphic({
       >
         {clamped == null ? '--' : `${formatAtPrecision(clamped, 0)}%`}
       </text>
-      {status ? (
-        // Placed so its first line's baseline lands where the old SVG line's did, middle + 22.
-        <foreignObject {...STATUS_BOX} y={middle + 12} aria-hidden="true">
-          <div className="text-text font-semibold uppercase" style={STATUS_STYLE}>
-            {status}
-          </div>
-        </foreignObject>
-      ) : null}
+      {status ? <StatusText key={`${shape}:${status}`} box={statusBox(shape)} text={status} /> : null}
     </svg>
   )
 }

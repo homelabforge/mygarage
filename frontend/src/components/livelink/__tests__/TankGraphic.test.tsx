@@ -1,7 +1,8 @@
-import { describe, it, expect } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { describe, it, expect, vi } from 'vitest'
+import { act, render, screen } from '@testing-library/react'
 
 import TankGraphic from '../TankGraphic'
+import { statusBox } from '../tankGeometry'
 
 /** The fill is the only rect clipped to the body. */
 const fillOf = (container: HTMLElement): SVGRectElement | null =>
@@ -60,17 +61,63 @@ describe('TankGraphic', () => {
   ])('wraps a long status (%s) inside the tank instead of one fixed SVG line', (_lang, status) => {
     // An SVG <text> never wraps, and the svg clips it: the shipped de, it,
     // uk and ru words for an old reading ran off both sides. HTML in the
-    // picture wraps at its spaces, so any word fits.
+    // picture wraps at its spaces.
     const { container } = render(<TankGraphic level={40} tone="warning" status={status} label="Level 40%" />)
 
     const word = screen.getByText(status)
     expect(word.closest('text')).toBeNull()
     expect(word.closest('foreignObject')).not.toBeNull()
-    expect(word).toHaveStyle({ whiteSpace: 'normal', overflowWrap: 'anywhere' })
+    // Between words only: a word too wide shrinks instead (jsdom can't measure, so it starts here).
+    expect(word).toHaveStyle({ whiteSpace: 'normal', overflowWrap: 'normal', fontSize: '11px' })
     // The level is still the only SVG text.
     expect(container.querySelectorAll('text')).toHaveLength(1)
-    // As wide as the picture, so a short status stays on one line.
-    expect(Number(word.closest('foreignObject')!.getAttribute('width'))).toBeGreaterThanOrEqual(96)
+  })
+
+  it.each(['bottle', 'holding'] as const)('puts the %s status in the box inside its outline', (shape) => {
+    // The old box was the whole picture's width, so "Критический" ran past the bottle's sides.
+    render(<TankGraphic shape={shape} level={8} tone="danger" status="Критический" label="Level 8%" />)
+
+    const box = screen.getByText('Критический').closest('foreignObject')!
+    const expected = statusBox(shape)
+    expect(box).toHaveAttribute('x', String(expected.x))
+    expect(box).toHaveAttribute('y', String(expected.y))
+    expect(box).toHaveAttribute('width', String(expected.width))
+    expect(box).toHaveAttribute('height', String(expected.height))
+    // Hidden: the role="img" label already says it.
+    expect(box).toHaveAttribute('aria-hidden', 'true')
+  })
+
+  it('measures the status again once a web font lands, on ready rather than loadingdone', async () => {
+    // WebKit fires `loading` for a CSS @font-face but never `loadingdone`, so a
+    // fit measured on the fallback font stayed too wide on the iPad.
+    const fonts = Object.assign(new EventTarget(), { ready: Promise.resolve() as Promise<unknown> })
+    Object.defineProperty(document, 'fonts', { configurable: true, value: fonts })
+    let measured = 0
+    const scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(() => {
+      measured += 1
+      return 0
+    })
+    try {
+      render(<TankGraphic level={8} tone="danger" status="Критический" label="Level 8%" />)
+      await act(async () => {})
+      const before = measured
+
+      let landed!: () => void
+      fonts.ready = new Promise((resolve) => {
+        landed = () => resolve(fonts)
+      })
+      act(() => {
+        fonts.dispatchEvent(new Event('loading'))
+      })
+      // Nothing while it's still loading.
+      expect(measured).toBe(before)
+
+      await act(async () => landed())
+      expect(measured).toBeGreaterThan(before)
+    } finally {
+      scrollWidth.mockRestore()
+      Reflect.deleteProperty(document, 'fonts')
+    }
   })
 
   it('draws an empty tank before the first reading', () => {
