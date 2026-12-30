@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import type { ReactNode } from 'react'
+import userEvent from '@testing-library/user-event'
 import { render, screen, fireEvent, waitFor } from '../../__tests__/test-utils'
 import VehicleWizard from '../VehicleWizard'
 import { FUEL_TYPE_VALUES } from '../../constants/fuel'
@@ -39,6 +41,26 @@ vi.mock('../../hooks/queries/usePublicSettings', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../hooks/queries/usePublicSettings')>()),
   usePublicSettings: () => publicSettings.values,
 }))
+
+// The global mock hands back the bare key, so a toast's file names and reasons
+// never show. A test that checks them turns `interpolate` on.
+const i18nMock = vi.hoisted(() => ({ interpolate: false }))
+vi.mock('react-i18next', () => {
+  const t = (key: string, options?: Record<string, unknown>): string =>
+    i18nMock.interpolate && options ? `${key} ${JSON.stringify(options)}` : key
+  const i18n = { language: 'en', changeLanguage: (): Promise<void> => Promise.resolve() }
+  return {
+    useTranslation: () => ({ t, i18n }),
+    Trans: ({ children }: { children: ReactNode }) => children,
+    initReactI18next: { type: '3rdParty', init: () => {} },
+  }
+})
+
+// A test that serves a cap mustn't hand it to the next one.
+beforeEach(() => {
+  publicSettings.values = {}
+  i18nMock.interpolate = false
+})
 
 import { vinService } from '@/services/vinService'
 
@@ -605,29 +627,108 @@ describe('VehicleWizard: No VIN (#226)', () => {
     expect(screen.queryByText(/photoUpload\.errorTooLarge/)).not.toBeInTheDocument()
   })
 
-  it('a photo the server refuses is a toast with its reason, and the vehicle still opens', async () => {
-    const toastError = vi.spyOn(toast, 'error')
+  it('clears the picker when it leaves a photo out, so it never counts more files than the list', async () => {
+    publicSettings.values = { upload_max_bytes: String(10 * 1024 * 1024) }
+    render(<VehicleWizard onClose={vi.fn()} />)
+    const input = (await toPhotoStep()) as HTMLInputElement
+    const big = new File(['x'], 'big.png', { type: 'image/png' })
+    Object.defineProperty(big, 'size', { value: 10 * 1024 * 1024 + 1 })
+    const fits = new File(['x'], 'fits.png', { type: 'image/png' })
+
+    await userEvent.setup({ applyAccept: false }).upload(input, [big, fits])
+    expect(screen.getAllByText('wizard.misc.photoFileEntry')).toHaveLength(1)
+    expect(input.files).toHaveLength(0)
+    expect(input.value).toBe('')
+  })
+
+  const refusal = (status: number, detail: string): unknown => ({
+    isAxiosError: true,
+    message: `Request failed with status code ${status}`,
+    response: { status, data: { detail } },
+  })
+  const TOO_BIG = 'File size exceeds maximum of 10.0MB'
+  const BAD_TYPE = 'Invalid file type. Allowed: image/heic, image/heif, image/jpeg, image/png, image/webp'
+
+  /** Picks the photos, creates the vehicle and waits for the wizard to finish. */
+  async function createWithPhotos(names: string[]): Promise<{ onSuccess: ReturnType<typeof vi.fn>; onClose: ReturnType<typeof vi.fn> }> {
     vi.mocked(vehicleService.create).mockResolvedValue({ vin: Q_KEY } as never)
-    vi.mocked(vehicleService.uploadPhoto)
-      .mockRejectedValueOnce({
-        isAxiosError: true,
-        message: 'Request failed with status code 413',
-        response: { status: 413, data: { detail: 'File size exceeds maximum of 10.0MB' } },
-      })
-      .mockResolvedValueOnce({ filename: 'b.jpg' } as never)
-    vi.mocked(vehicleService.setMainPhoto).mockResolvedValue({} as never)
     const onSuccess = vi.fn()
-    render(<VehicleWizard onClose={vi.fn()} onSuccess={onSuccess} />)
+    const onClose = vi.fn()
+    render(<VehicleWizard onClose={onClose} onSuccess={onSuccess} />)
     const input = await toPhotoStep()
-    const files = ['a.jpg', 'b.jpg'].map((name) => new File(['x'], name, { type: 'image/jpeg' }))
-    fireEvent.change(input, { target: { files } })
+    fireEvent.change(input, { target: { files: names.map((name) => new File(['x'], name, { type: 'image/jpeg' })) } })
     fireEvent.click(screen.getByRole('button', { name: 'wizard.next' }))
     fireEvent.click(await screen.findByRole('button', { name: /wizard\.misc\.createVehicle/ }))
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
+    return { onSuccess, onClose }
+  }
 
-    await waitFor(() => expect(onSuccess).toHaveBeenCalledWith(Q_KEY))
-    expect(toastError).toHaveBeenCalledWith('File size exceeds maximum of 10.0MB', { description: 'a.jpg' })
+  it('a photo the server refuses is a warning with its reason, and the wizard still completes and closes', async () => {
+    i18nMock.interpolate = true
+    const toastWarning = vi.spyOn(toast, 'warning')
+    vi.mocked(vehicleService.uploadPhoto)
+      .mockRejectedValueOnce(refusal(413, TOO_BIG))
+      .mockResolvedValueOnce({ filename: 'b.jpg' } as never)
+    vi.mocked(vehicleService.setMainPhoto).mockResolvedValue({} as never)
+    const { onSuccess } = await createWithPhotos(['a.jpg', 'b.jpg'])
+
+    // Completed and closed, so the create can't fire a second time.
+    expect(onSuccess).toHaveBeenCalledTimes(1)
+    expect(onSuccess).toHaveBeenCalledWith(Q_KEY)
     expect(vehicleService.create).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText(/wizard\.misc\.createAction/)).toBeNull()
     expect(vehicleService.setMainPhoto).toHaveBeenCalledWith(Q_KEY, 'b.jpg')
+    expect(toastWarning).toHaveBeenCalledTimes(1)
+    expect(toastWarning).toHaveBeenCalledWith(`wizard.misc.photosNotUploaded ${JSON.stringify({ count: 1 })}`, {
+      description: `wizard.misc.photoNotUploadedDetail ${JSON.stringify({ name: 'a.jpg', reason: TOO_BIG })}`,
+    })
+  })
+
+  it('several photo failures are one warning naming each file, the main photo one included', async () => {
+    i18nMock.interpolate = true
+    const toastWarning = vi.spyOn(toast, 'warning')
+    const toastError = vi.spyOn(toast, 'error')
+    vi.mocked(vehicleService.uploadPhoto)
+      .mockRejectedValueOnce(refusal(413, TOO_BIG))
+      .mockResolvedValueOnce({ filename: 'stored-b.jpg' } as never)
+      .mockRejectedValueOnce(refusal(400, BAD_TYPE))
+    vi.mocked(vehicleService.setMainPhoto).mockRejectedValueOnce(refusal(404, 'Photo not found'))
+    await createWithPhotos(['a.jpg', 'b.jpg', 'c.jpg'])
+
+    expect(vehicleService.uploadPhoto).toHaveBeenCalledTimes(3)
+    expect(vehicleService.setMainPhoto).toHaveBeenCalledWith(Q_KEY, 'stored-b.jpg')
+    expect(toastError).not.toHaveBeenCalled()
+    expect(toastWarning).toHaveBeenCalledTimes(1)
+    expect(toastWarning).toHaveBeenCalledWith(`wizard.misc.photosNotUploaded ${JSON.stringify({ count: 2 })}`, {
+      description: [
+        `wizard.misc.photoNotUploadedDetail ${JSON.stringify({ name: 'a.jpg', reason: TOO_BIG })}`,
+        `wizard.misc.photoNotUploadedDetail ${JSON.stringify({ name: 'c.jpg', reason: BAD_TYPE })}`,
+        `wizard.misc.mainPhotoNotSetDetail ${JSON.stringify({ name: 'b.jpg', reason: 'Photo not found' })}`,
+      ].join('\n'),
+    })
+  })
+
+  it('a main photo that is not set, with every upload through, says that alone', async () => {
+    i18nMock.interpolate = true
+    const toastWarning = vi.spyOn(toast, 'warning')
+    vi.mocked(vehicleService.uploadPhoto).mockResolvedValueOnce({ filename: 'stored-a.jpg' } as never)
+    vi.mocked(vehicleService.setMainPhoto).mockRejectedValueOnce(refusal(404, 'Photo not found'))
+    await createWithPhotos(['a.jpg'])
+
+    expect(toastWarning).toHaveBeenCalledTimes(1)
+    expect(toastWarning).toHaveBeenCalledWith('wizard.misc.mainPhotoNotSet', {
+      description: `wizard.misc.mainPhotoNotSetDetail ${JSON.stringify({ name: 'a.jpg', reason: 'Photo not found' })}`,
+    })
+  })
+
+  it('photos that all go up raise no warning', async () => {
+    const toastWarning = vi.spyOn(toast, 'warning')
+    vi.mocked(vehicleService.uploadPhoto).mockResolvedValue({ filename: 'stored-a.jpg' } as never)
+    vi.mocked(vehicleService.setMainPhoto).mockResolvedValue({} as never)
+    await createWithPhotos(['a.jpg', 'b.jpg'])
+
+    expect(vehicleService.setMainPhoto).toHaveBeenCalledWith(Q_KEY, 'stored-a.jpg')
+    expect(toastWarning).not.toHaveBeenCalled()
   })
 
   it('sends a null identifier for "none"', async () => {

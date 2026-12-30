@@ -23,6 +23,7 @@ import type { VehicleCreate } from '../types/vehicle'
 import { FUEL_TYPE_VALUES, FUEL_TYPE_LABELS, type FuelType } from '../constants/fuel'
 import { getActionErrorMessage, isReadTimedOut } from '../utils/httpErrorHandler'
 import { megabytes, uploadMaxBytes, uploadMaxMb } from '../utils/uploadLimits'
+import { PHOTO_ACCEPT } from '../utils/photoFile'
 import { usePublicSettings } from '@/hooks/queries/usePublicSettings'
 import { readNumber } from '../utils/decimalSafe'
 import vehicleService from '../services/vehicleService'
@@ -141,6 +142,7 @@ export default function VehicleWizard({ onClose, onSuccess }: VehicleWizardProps
   const [photoFiles, setPhotoFiles] = useState<File[]>([])
   const [photoError, setPhotoError] = useState<string | null>(null)
   const publicSettings = usePublicSettings()
+  const photoMaxMb = uploadMaxMb(publicSettings)
   // A registration certificate read on step 1 (#211): its file is filed on
   // the vehicle after creation, its taxes are offered on the review step,
   // and the fields the form does not edit ride along in the create payload.
@@ -291,6 +293,8 @@ export default function VehicleWizard({ onClose, onSuccess }: VehicleWizardProps
           : null,
       )
       setPhotoFiles(picked.filter((file) => !tooLarge.includes(file)))
+      // Emptied, or the box still counts the photos left out. The list below is the selection.
+      if (tooLarge.length > 0) e.target.value = ''
     }
   }
 
@@ -396,6 +400,9 @@ export default function VehicleWizard({ onClose, onSuccess }: VehicleWizardProps
       // Upload photos if any, set first one as main photo
       if (photoFiles.length > 0) {
         let firstPhotoFilename: string | null = null
+        let mainPhotoName = ''
+        // Said together at the end: one toast a photo stacked up, and only the last could be read.
+        const failures: string[] = []
         for (const file of photoFiles) {
           // The vehicle exists by now, so a photo that fails is a toast. Failing
           // the wizard instead would have the next try create the vehicle twice.
@@ -403,20 +410,38 @@ export default function VehicleWizard({ onClose, onSuccess }: VehicleWizardProps
             const uploadResponse = await vehicleService.uploadPhoto(createdVehicle.vin, file)
             if (!firstPhotoFilename) {
               firstPhotoFilename = uploadResponse.filename
+              mainPhotoName = file.name
             }
           } catch (uploadError: unknown) {
-            toast.error(getActionErrorMessage(uploadError, t('photoUpload.uploadAction')), {
-              description: file.name,
-            })
+            failures.push(
+              t('wizard.misc.photoNotUploadedDetail', {
+                name: file.name,
+                reason: getActionErrorMessage(uploadError, t('photoUpload.uploadAction')),
+              }),
+            )
           }
         }
+        const failedUploads = failures.length
         // Set the first uploaded photo as the main photo
         if (firstPhotoFilename) {
           try {
             await vehicleService.setMainPhoto(createdVehicle.vin, firstPhotoFilename)
           } catch (mainError: unknown) {
-            toast.error(getActionErrorMessage(mainError, t('photoGallery.misc.setMainAction')))
+            failures.push(
+              t('wizard.misc.mainPhotoNotSetDetail', {
+                name: mainPhotoName,
+                reason: getActionErrorMessage(mainError, t('photoGallery.misc.setMainAction')),
+              }),
+            )
           }
+        }
+        if (failures.length > 0) {
+          toast.warning(
+            failedUploads > 0
+              ? t('wizard.misc.photosNotUploaded', { count: failedUploads })
+              : t('wizard.misc.mainPhotoNotSet'),
+            { description: failures.join('\n') },
+          )
         }
       }
 
@@ -963,13 +988,15 @@ export default function VehicleWizard({ onClose, onSuccess }: VehicleWizardProps
               <input
                 id="wizard-photos"
                 type="file"
-                accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"
+                accept={PHOTO_ACCEPT}
                 multiple
                 onChange={handlePhotoChange}
                 className="w-full bg-surface border border-border rounded-control px-4 py-2 text-text focus:outline-none focus:border-(--accent-solid) file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-(--accent-solid) file:text-(--accent-on-solid) file:cursor-pointer"
               />
               <p className="text-sm text-text-mute mt-2">
-                {t('wizard.misc.photoUploadHelp', { size: uploadMaxMb(publicSettings) })}
+                {photoMaxMb === null
+                  ? t('wizard.misc.photoUploadHelpNoSize')
+                  : t('wizard.misc.photoUploadHelp', { size: photoMaxMb })}
               </p>
               {photoError && (
                 <p role="alert" className="text-sm text-danger mt-2">

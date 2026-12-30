@@ -46,6 +46,7 @@ export default function PendingAttachments({
 }: PendingAttachmentsProps): React.JSX.Element | null {
   const { t } = useTranslation('forms')
   const publicSettings = usePublicSettings()
+  const maxMb = uploadMaxMb(publicSettings)
   const inputRef = useRef<HTMLInputElement>(null)
   const [refusals, setRefusals] = useState<Refusal[]>([])
 
@@ -127,7 +128,9 @@ export default function PendingAttachments({
             {t('pendingAttachments.add')}
           </Button>
           <p className="text-xs text-text-mute">
-            {t('vehicles:serviceVisitAttachmentUpload.supportedFormats', { size: uploadMaxMb(publicSettings) })}
+            {maxMb === null
+              ? t('vehicles:serviceVisitAttachmentUpload.supportedFormatsNoSize')
+              : t('vehicles:serviceVisitAttachmentUpload.supportedFormats', { size: maxMb })}
           </p>
           {refusals.length > 0 && (
             <ul role="alert" className="space-y-1 text-sm text-danger">

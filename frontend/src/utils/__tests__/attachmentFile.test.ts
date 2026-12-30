@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { normalizedAttachment, uploadPendingAttachments, type PendingFile } from '../attachmentFile'
+import { normalizedPhoto } from '../photoFile'
 
 const apiPost = vi.fn()
 vi.mock('../../services/api', () => ({ default: { post: (...a: unknown[]) => apiPost(...a) } }))
@@ -29,6 +30,12 @@ describe('normalizedAttachment', () => {
 
   it('leaves an untyped file with a name it does not know alone', () => {
     const raw = new File(['heic'], 'IMG_0412.HEIC', { type: '' })
+    expect(normalizedAttachment(raw)).toBe(raw)
+  })
+
+  it('keeps its own list: a HEIC typed for the photo upload is still unknown to it', () => {
+    const raw = new File(['heic'], 'IMG_0413.HEIC', { type: '' })
+    expect(normalizedPhoto(raw).type).toBe('image/heic')
     expect(normalizedAttachment(raw)).toBe(raw)
   })
 })

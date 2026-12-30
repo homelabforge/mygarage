@@ -56,6 +56,13 @@ interface SupplyHistoryModalProps {
 }
 
 
+/** The receipt hint: the types, and the size once the server's cap is known. */
+function receiptFormats(t: TFunction, maxMb: number | null): string {
+  return maxMb === null
+    ? t('vehicles:serviceVisitAttachmentUpload.supportedFormatsNoSize')
+    : t('vehicles:serviceVisitAttachmentUpload.supportedFormats', { size: maxMb })
+}
+
 function formatQuantity(raw: string, unit: SupplyUnit): string {
   return formatSupplyQuantity(Number(raw), unit, getActiveLocale())
 }
@@ -189,7 +196,9 @@ function PurchaseRow({ entry, supply, unit }: LedgerRowProps) {
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const inputId = `receipt-upload-${entry.id}`
+  const hintId = `receipt-upload-hint-${entry.id}`
   const publicSettings = usePublicSettings()
+  const formats = receiptFormats(t, uploadMaxMb(publicSettings))
 
   // The receipt's name comes from its purchase, never from the server.
   const ext = entry.receipt?.file_type?.split('/')[1] ?? 'bin'
@@ -291,14 +300,20 @@ function PurchaseRow({ entry, supply, unit }: LedgerRowProps) {
               className="hidden"
               onChange={(e) => handleReceiptPick(e.target.files?.[0])}
             />
-            <label
-              htmlFor={inputId}
+            {/* A real button, so a keyboard reaches it, and the types are its description, not just a tooltip. */}
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
               className="p-1.5 text-garage-text-muted hover:text-(--accent-fg) rounded transition-colors cursor-pointer"
               aria-label={t('supplies.history.chooseReceipt')}
-              title={`${t('supplies.history.chooseReceipt')}. ${t('vehicles:serviceVisitAttachmentUpload.supportedFormats', { size: uploadMaxMb(publicSettings) })}`}
+              aria-describedby={hintId}
+              title={t('supplies.history.chooseReceiptTitle', { label: t('supplies.history.chooseReceipt'), formats })}
             >
               <Upload className="w-4 h-4" />
-            </label>
+            </button>
+            <span id={hintId} className="sr-only">
+              {formats}
+            </span>
             {selectedFile && (
               <button
                 type="button"
@@ -506,6 +521,7 @@ function PurchaseForm({
         part_number: values.part_number?.trim() || undefined,
       })
 
+      let receiptFailure: string | null = null
       if (file) {
         const formData = new FormData()
         formData.append('file', file)
@@ -514,13 +530,18 @@ function PurchaseForm({
         try {
           await uploadReceipt.mutateAsync({ purchaseId: purchase.id, formData })
         } catch (receiptError: unknown) {
-          toast.error(getActionErrorMessage(receiptError, t('supplies.history.receiptUploadAction')), {
-            description: file.name,
-          })
+          receiptFailure = getActionErrorMessage(receiptError, t('supplies.history.receiptUploadAction'))
         }
       }
 
-      toast.success(t('supplies.history.purchaseLogged'))
+      // One toast either way. A success toast after the error one covered it up.
+      if (file && receiptFailure !== null) {
+        toast.warning(t('supplies.history.receiptNotUploaded'), {
+          description: t('supplies.history.receiptNotUploadedDetail', { name: file.name, reason: receiptFailure }),
+        })
+      } else {
+        toast.success(t('supplies.history.purchaseLogged'))
+      }
       reset({
         date: formatDateForInput(),
         quantity: undefined,
@@ -652,9 +673,7 @@ function PurchaseForm({
           className="w-full text-sm text-garage-text"
           disabled={isSubmitting}
         />
-        <p className="mt-1 text-xs text-garage-text-muted">
-          {t('vehicles:serviceVisitAttachmentUpload.supportedFormats', { size: uploadMaxMb(publicSettings) })}
-        </p>
+        <p className="mt-1 text-xs text-garage-text-muted">{receiptFormats(t, uploadMaxMb(publicSettings))}</p>
         {fileProblem && (
           <p role="alert" className="mt-1 text-sm text-danger">
             {fileProblem}

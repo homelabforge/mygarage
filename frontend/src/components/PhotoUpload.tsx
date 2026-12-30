@@ -5,6 +5,7 @@ import api from '../services/api'
 import { actionErrorMessage } from '../utils/httpErrorHandler'
 import { applyControlledFieldErrors } from '../utils/apiFormErrors'
 import { megabytes, uploadMaxBytes, uploadMaxMb } from '../utils/uploadLimits'
+import { PHOTO_ACCEPT, normalizedPhoto } from '../utils/photoFile'
 import { usePublicSettings } from '@/hooks/queries/usePublicSettings'
 import { Button, Dialog, IconButton, Field, Input, Checkbox } from './ui'
 
@@ -17,6 +18,7 @@ interface PhotoUploadProps {
 export default function PhotoUpload({ vin, onSuccess, onClose }: PhotoUploadProps): ReactElement {
   const { t } = useTranslation('vehicles')
   const publicSettings = usePublicSettings()
+  const maxMb = uploadMaxMb(publicSettings)
   const [uploading, setUploading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
@@ -53,7 +55,9 @@ export default function PhotoUpload({ vin, onSuccess, onClose }: PhotoUploadProp
     }
   }
 
-  const handleFile = (selectedFile: File) => {
+  const handleFile = (picked: File) => {
+    // A HEIC can come with no type at all, so it's typed from its name before the check.
+    const selectedFile = normalizedPhoto(picked)
     // Validate file type
     const validTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/heic', 'image/heif']
     if (!validTypes.includes(selectedFile.type)) {
@@ -164,7 +168,7 @@ export default function PhotoUpload({ vin, onSuccess, onClose }: PhotoUploadProp
               {t('photoUpload.dragDrop')}
             </p>
             <p className="text-sm text-text-mute mb-4">
-              {t('photoUpload.fileTypesHint', { size: uploadMaxMb(publicSettings) })}
+              {maxMb === null ? t('photoUpload.fileTypesHintNoSize') : t('photoUpload.fileTypesHint', { size: maxMb })}
             </p>
             <label htmlFor="photo-upload-file" className="sr-only">
               {t('photoUpload.selectFile')}
@@ -173,7 +177,7 @@ export default function PhotoUpload({ vin, onSuccess, onClose }: PhotoUploadProp
               id="photo-upload-file"
               ref={fileInputRef}
               type="file"
-              accept="image/jpeg,image/jpg,image/png,image/webp,image/heic,image/heif"
+              accept={PHOTO_ACCEPT}
               onChange={handleFileInput}
               className="hidden"
             />

@@ -50,6 +50,8 @@ const STATUS_MESSAGES: Record<number, Message> = {
   403: ['httpError.status.forbidden', 'You do not have permission to perform this action.'],
   404: ['httpError.status.notFound', 'The requested resource was not found.'],
   409: ['httpError.status.conflict', 'This action conflicts with existing data.'],
+  // A proxy's 413 is an HTML page, so there's no detail to show. This says what went wrong anyway.
+  413: ['httpError.status.payloadTooLarge', 'The file is too large.'],
   422: ['httpError.status.unprocessable', 'The submitted data could not be processed.'],
   // The rate limiter's 429. A blob download or a proxy page never shows its
   // detail, and it said "An error occurred".

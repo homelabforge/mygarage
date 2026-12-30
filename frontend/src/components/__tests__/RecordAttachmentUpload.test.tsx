@@ -37,14 +37,33 @@ describe('RecordAttachmentUpload — validation + upload wiring', () => {
     expect(apiPost).not.toHaveBeenCalled()
   })
 
-  it('refuses a file over the served limit', async () => {
+  it('goes by the served limit, not the old fixed 10 MB', async () => {
+    // 20 MB served, so 15 MB only goes up if the served number is what's checked.
+    publicSettings.values = { upload_max_bytes: String(20 * 1024 * 1024) }
+    const sized = (name: string, bytes: number): File => {
+      const file = new File(['x'], name, { type: 'application/pdf' })
+      Object.defineProperty(file, 'size', { value: bytes })
+      return file
+    }
     const user = userEvent.setup()
     render(<RecordAttachmentUpload uploadUrl={VISIT_URL} onUploadSuccess={vi.fn()} />)
-    const big = new File(['x'], 'scan.pdf', { type: 'application/pdf' })
-    Object.defineProperty(big, 'size', { value: 10 * 1024 * 1024 + 1 })
-    await user.upload(dropzone(), big)
+    const input = dropzone() // the label flips to the file name once one is picked
+
+    await user.upload(input, sized('scan.pdf', 15 * 1024 * 1024))
+    expect(screen.queryByText('vehicles:serviceVisitAttachmentUpload.errorTooLarge')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'serviceVisitAttachmentUpload.upload' })).toBeInTheDocument()
+
+    await user.upload(input, sized('big.pdf', 20 * 1024 * 1024 + 1))
     expect(screen.getByText('vehicles:serviceVisitAttachmentUpload.errorTooLarge')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'serviceVisitAttachmentUpload.upload' })).not.toBeInTheDocument()
+  })
+
+  it('names no size while the limit is unknown', () => {
+    publicSettings.values = {}
+    render(<RecordAttachmentUpload uploadUrl={VISIT_URL} onUploadSuccess={vi.fn()} />)
+    expect(screen.getByLabelText('serviceVisitAttachmentUpload.chooseFileNoSize')).toBeInTheDocument()
+    expect(screen.getByText('serviceVisitAttachmentUpload.supportedFormatsNoSize')).toBeInTheDocument()
+    expect(screen.queryByText('serviceVisitAttachmentUpload.supportedFormats')).not.toBeInTheDocument()
   })
 
   it('refuses a .pdf named file typed image/heic: the name AND the type have to pass', async () => {

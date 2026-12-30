@@ -13,8 +13,22 @@ const MB = 1024 * 1024
 const publicSettings = vi.hoisted(() => ({ values: {} as Record<string, string> }))
 vi.mock('../../hooks/queries/usePublicSettings', () => ({ usePublicSettings: () => publicSettings.values }))
 
+// The global mock hands back the bare key, which says nothing about the size or
+// the types in a hint. A test that reads them turns `english` on and gets the shipped en text.
+const i18nMock = vi.hoisted(() => ({ english: false }))
+vi.mock('react-i18next', async () => {
+  const { enT } = await import('@/__tests__/i18nEn')
+  const en = enT('forms')
+  const t = (key: string, options?: Record<string, unknown>): string => (i18nMock.english ? en(key, options) : key)
+  return {
+    useTranslation: () => ({ t, i18n: { language: 'en', changeLanguage: () => Promise.resolve() } }),
+    initReactI18next: { type: '3rdParty', init: () => {} },
+  }
+})
+
 beforeEach(() => {
   publicSettings.values = { upload_max_bytes: String(10 * MB) }
+  i18nMock.english = false
 })
 
 /** Holds the list the way a form does, and hands each change to the spy too. */
@@ -86,9 +100,19 @@ describe('PendingAttachments', () => {
     expect(onChange).toHaveBeenCalledTimes(2)
   })
 
-  it('names the types and size it takes before a pick', () => {
+  it('names the types and the served size it takes before a pick', () => {
+    i18nMock.english = true
+    publicSettings.values = { upload_max_bytes: String(20 * MB) }
     render(<Harness onChange={vi.fn()} />)
-    expect(screen.getByText('vehicles:serviceVisitAttachmentUpload.supportedFormats')).toBeInTheDocument()
+    expect(screen.getByText('Supported formats: JPG, JPEG, PNG, GIF, PDF (max 20MB)')).toBeInTheDocument()
+  })
+
+  it('names the types and no size while the limit is unknown', () => {
+    i18nMock.english = true
+    publicSettings.values = {}
+    render(<Harness onChange={vi.fn()} />)
+    expect(screen.getByText('Supported formats: JPG, JPEG, PNG, GIF, PDF')).toBeInTheDocument()
+    expect(screen.queryByText(/max/)).not.toBeInTheDocument()
   })
 
   it('refuses a .pdf named file whose type is image/heic', async () => {

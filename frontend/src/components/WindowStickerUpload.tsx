@@ -110,6 +110,7 @@ function WindowStickerUpload({
   // Both read as on until /settings/public says otherwise (the backend's
   // default); a failed read hides nothing, and the upload's 409 still stops it.
   const publicSettings = usePublicSettings()
+  const stickerMaxMb = documentMaxMb(publicSettings)
   const stickersOn = isSettingOn(publicSettings.window_sticker_enabled, true)
   const ocrOn = isSettingOn(publicSettings.window_sticker_ocr_enabled, true)
   const [uploading, setUploading] = useState(false)
@@ -522,7 +523,9 @@ function WindowStickerUpload({
                 {t('windowSticker.misc.dragDropPrompt')}
               </p>
               <p className="text-sm text-garage-text-muted mb-4">
-                {t('windowSticker.fileTypes', { size: documentMaxMb(publicSettings) })}
+                {stickerMaxMb === null
+                  ? t('windowSticker.fileTypesNoSize')
+                  : t('windowSticker.fileTypes', { size: stickerMaxMb })}
               </p>
               <input
                 ref={fileInputRef}

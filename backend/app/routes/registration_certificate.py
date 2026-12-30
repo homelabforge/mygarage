@@ -62,6 +62,7 @@ ALLOWED_EXTENSIONS = {".pdf", ".jpg", ".jpeg", ".png", ".heic", ".heif"}
 ALLOWED_MIMES = {"application/pdf", "image/jpeg", "image/png", "image/heic", "image/heif"}
 HEIC_MIMES = {"image/heic", "image/heif"}
 #: A phone photo of a certificate is a few megabytes; a scan can be more.
+#: The insurance hint reuses registrationImport.fileTypes, so change both 25 MB caps together.
 MAX_FILE_SIZE = 25 * 1024 * 1024
 
 

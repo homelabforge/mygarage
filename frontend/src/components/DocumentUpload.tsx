@@ -18,6 +18,7 @@ export default function DocumentUpload({ vin, onSuccess, onClose }: DocumentUplo
   const { t } = useTranslation('vehicles')
   const uploadMutation = useUploadDocument(vin)
   const publicSettings = usePublicSettings()
+  const maxMb = documentMaxMb(publicSettings)
   const [uploading, setUploading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
@@ -179,7 +180,9 @@ export default function DocumentUpload({ vin, onSuccess, onClose }: DocumentUplo
               {t('documentUpload.misc.dragDropPrompt')}
             </p>
             <p className="text-sm text-text-mute mb-4">
-              {t('documentUpload.misc.fileTypes', { size: documentMaxMb(publicSettings) })}
+              {maxMb === null
+                ? t('documentUpload.misc.fileTypesNoSize')
+                : t('documentUpload.misc.fileTypes', { size: maxMb })}
             </p>
             <label htmlFor="document-upload-file" className="sr-only">
               {t('documentUpload.misc.selectFile')}

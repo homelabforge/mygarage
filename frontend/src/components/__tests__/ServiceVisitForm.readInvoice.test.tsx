@@ -913,7 +913,7 @@ describe('ServiceVisitForm: attach on create', () => {
 
     await waitFor(() => expect(document.getElementById('attach-file-0')).not.toBeNull())
     expect(screen.queryByLabelText('pendingAttachments.add')).toBeNull()
-    expect(screen.getByLabelText('serviceVisitAttachmentUpload.chooseFile')).toBeInTheDocument()
+    expect(screen.getByLabelText('serviceVisitAttachmentUpload.chooseFileNoSize')).toBeInTheDocument()
     expect(mockedApiGet).toHaveBeenCalledWith('/service-visits/4/attachments')
   })
 })

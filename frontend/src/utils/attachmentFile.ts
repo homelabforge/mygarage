@@ -59,23 +59,32 @@ export function attachmentProblem(file: File, t: TFunction, maxBytes: number | n
   return null
 }
 
-// One wrapper per file, so a file read twice is still the same object.
-const retyped = new WeakMap<File, File>()
-
 /**
- * The file with a type the server takes. FormData sends an empty type as
- * application/octet-stream, which the upload refuses, so it gets the type its
- * name says. A typed file comes back as the same object.
+ * A retyper for one upload's extension list. FormData sends an empty type as
+ * application/octet-stream, which the uploads refuse, so an untyped file gets
+ * the type its name says. A typed file, or a name the list doesn't know, comes
+ * back as the same object.
  */
+export function retyperFor(mimeByExtension: ReadonlyMap<string, string>): (file: File) => File {
+  // One wrapper per file, so a file read twice is still the same object.
+  const retyped = new WeakMap<File, File>()
+  return (file) => {
+    if (file.type !== '') return file
+    const type = mimeByExtension.get(extensionOf(file.name))
+    if (!type) return file
+    const known = retyped.get(file)
+    if (known) return known
+    const typed = new File([file], file.name, { type, lastModified: file.lastModified })
+    retyped.set(file, typed)
+    return typed
+  }
+}
+
+const retypeAttachment = retyperFor(MIME_BY_EXTENSION)
+
+/** The file with a type the attachment upload takes (see `retyperFor`). */
 export function normalizedAttachment(file: File): File {
-  if (file.type !== '') return file
-  const type = MIME_BY_EXTENSION.get(extensionOf(file.name))
-  if (!type) return file
-  const known = retyped.get(file)
-  if (known) return known
-  const typed = new File([file], file.name, { type, lastModified: file.lastModified })
-  retyped.set(file, typed)
-  return typed
+  return retypeAttachment(file)
 }
 
 /**

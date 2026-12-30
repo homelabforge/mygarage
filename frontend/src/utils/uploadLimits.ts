@@ -11,8 +11,12 @@ export const UPLOAD_MAX_BYTES_KEY = 'upload_max_bytes'
 type PublicValues = Readonly<Record<string, string | null | undefined>>
 
 function capFrom(values: PublicValues, key: string): number | null {
-  const bytes = Number(values[key])
-  return Number.isFinite(bytes) && bytes > 0 ? bytes : null
+  const raw = values[key]
+  // Number('') and Number(null) are 0, so a blank has to be caught first.
+  // A served 0 is a real cap, though: the server then refuses every file.
+  if (raw === null || raw === undefined || raw.trim() === '') return null
+  const bytes = Number(raw)
+  return Number.isFinite(bytes) && bytes >= 0 ? bytes : null
 }
 
 /** The document cap in bytes, or null when the public settings didn't say (the server still checks). */
@@ -30,12 +34,17 @@ export function megabytes(bytes: number): number {
   return Math.round(bytes / (1024 * 1024))
 }
 
-/** The document cap a hint names: the server's, or its default until the settings load. */
-export function documentMaxMb(values: PublicValues): number {
-  return megabytes(documentMaxBytes(values) ?? 25 * 1024 * 1024)
+/**
+ * The document cap a hint names, or null while it's unknown. Then the hint
+ * leaves the size out, since a default could be wrong for this server.
+ */
+export function documentMaxMb(values: PublicValues): number | null {
+  const bytes = documentMaxBytes(values)
+  return bytes === null ? null : megabytes(bytes)
 }
 
 /** The photo and attachment cap a hint names, the same way. */
-export function uploadMaxMb(values: PublicValues): number {
-  return megabytes(uploadMaxBytes(values) ?? 10 * 1024 * 1024)
+export function uploadMaxMb(values: PublicValues): number | null {
+  const bytes = uploadMaxBytes(values)
+  return bytes === null ? null : megabytes(bytes)
 }

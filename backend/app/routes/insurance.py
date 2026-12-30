@@ -53,6 +53,7 @@ limiter = Limiter(key_func=get_remote_address)
 #: A PDF is read from its text layer; a photo or a scan (JPEG, PNG, HEIC)
 #: goes to the vision model when document reading is on (#211), else to Tesseract.
 _ALLOWED_EXTENSIONS = {".pdf", ".jpg", ".jpeg", ".png", ".heic", ".heif"}
+#: The insurance hint reuses registrationImport.fileTypes, so change both 25 MB caps together.
 _MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 #: What `parse_insurance_text` needs to read anything at all.
 _MIN_OFFLINE_TEXT = 30

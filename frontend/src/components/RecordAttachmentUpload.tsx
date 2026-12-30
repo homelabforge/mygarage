@@ -103,7 +103,13 @@ export default function RecordAttachmentUpload({
             className="ui-motion flex flex-1 cursor-pointer items-center gap-2 rounded-control border border-border bg-surface-2 px-4 py-2 text-text hover:border-(--accent-line)"
           >
             <Upload aria-hidden="true" className="w-4 h-4" />
-            <span className="text-sm">{selectedFile ? selectedFile.name : t('serviceVisitAttachmentUpload.chooseFile', { size })}</span>
+            <span className="text-sm">
+              {selectedFile
+                ? selectedFile.name
+                : size === null
+                  ? t('serviceVisitAttachmentUpload.chooseFileNoSize')
+                  : t('serviceVisitAttachmentUpload.chooseFile', { size })}
+            </span>
           </label>
           {selectedFile && (
             <>
@@ -120,7 +126,11 @@ export default function RecordAttachmentUpload({
             </>
           )}
         </div>
-        <p className="mt-1 text-xs text-text-mute">{t('serviceVisitAttachmentUpload.supportedFormats', { size })}</p>
+        <p className="mt-1 text-xs text-text-mute">
+          {size === null
+            ? t('serviceVisitAttachmentUpload.supportedFormatsNoSize')
+            : t('serviceVisitAttachmentUpload.supportedFormats', { size })}
+        </p>
       </div>
 
       {error && (

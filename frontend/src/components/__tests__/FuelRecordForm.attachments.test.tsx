@@ -313,7 +313,7 @@ describe('FuelRecordForm: receipts attach once the fill-up is saved', () => {
 
     expect(await screen.findByText('old-receipt.pdf')).toBeInTheDocument()
     expect(mockedApiGet).toHaveBeenCalledWith(ATTACHMENTS_URL)
-    expect(screen.getByLabelText('serviceVisitAttachmentUpload.chooseFile')).toBeInTheDocument()
+    expect(screen.getByLabelText('serviceVisitAttachmentUpload.chooseFileNoSize')).toBeInTheDocument()
     // Edit mode uploads straight away, so there's nothing to hold back.
     expect(screen.queryByLabelText('pendingAttachments.add')).toBeNull()
   })
@@ -358,7 +358,7 @@ describe('FuelRecordForm: the paperclip count stays true', () => {
     expect(within(paperclip() as HTMLElement).getByText('1')).toBeInTheDocument()
 
     const user = userEvent.setup()
-    await user.upload(screen.getByLabelText('serviceVisitAttachmentUpload.chooseFile'), new File(['png'], 'new.png', { type: 'image/png' }))
+    await user.upload(screen.getByLabelText('serviceVisitAttachmentUpload.chooseFileNoSize'), new File(['png'], 'new.png', { type: 'image/png' }))
     await user.click(screen.getByRole('button', { name: 'serviceVisitAttachmentUpload.upload' }))
 
     await waitFor(() => expect(within(paperclip() as HTMLElement).getByText('2')).toBeInTheDocument())

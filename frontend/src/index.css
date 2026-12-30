@@ -1,5 +1,16 @@
 @import "tailwindcss";
 
+/* A touch screen: no hover at all, or a touch screen beside a mouse (a
+   touchscreen laptop answers hover: hover). Hover-only controls show here. */
+@custom-variant touchscreen {
+  @media (hover: none) {
+    @slot;
+  }
+  @media (any-pointer: coarse) {
+    @slot;
+  }
+}
+
 @theme {
   /* ---------------------------------------------------------------------
    * Semantic palette — the prototype's vocabulary. Dark is the default;

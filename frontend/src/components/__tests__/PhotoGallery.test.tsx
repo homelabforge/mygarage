@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { ReactElement } from 'react'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { render, screen, waitFor } from '../../__tests__/test-utils'
 import { fireEvent } from '@testing-library/react'
 import type { Photo } from '../../types/photo'
@@ -264,6 +266,54 @@ describe('PhotoGallery — main-photo status (both ways) + empty state', () => {
     expect(await screen.findByText('photoGallery.noPhotos')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'photoGallery.uploadFirstPhoto' }))
     expect(onAddClick).toHaveBeenCalled()
+  })
+})
+
+// jsdom runs no media queries, so these pin the classes; the touchscreen
+// variant itself is pinned in index.css below.
+describe('PhotoGallery: the photo buttons without a hover', () => {
+  const classesOf = (el: Element): string[] => el.className.split(/\s+/)
+
+  it('shows them on touch and on keyboard focus, set-as-main and delete in opposite corners', async () => {
+    render(<PhotoGallery {...PROPS} />)
+    await screen.findByText('Front view')
+    const star = screen.getByRole('button', { name: 'photoGallery.setAsMain' })
+    const bin = screen.getByRole('button', { name: 'photoGallery.deletePhoto' })
+    const overlay = bin.parentElement!
+    expect(star.parentElement).toBe(overlay)
+
+    expect(classesOf(overlay)).toEqual(
+      expect.arrayContaining(['group/actions', 'opacity-0', 'focus-within:opacity-100', 'touchscreen:opacity-100', 'touchscreen:items-end', 'touchscreen:justify-start']),
+    )
+    // Set-as-main first, and delete pushed to the far corner, away from it.
+    expect(star.compareDocumentPosition(bin) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(classesOf(bin)).toContain('touchscreen:ml-auto')
+    expect(classesOf(star)).not.toContain('touchscreen:ml-auto')
+  })
+
+  it('gives both a backing on touch and on keyboard focus, where no scrim darkens the photo', async () => {
+    render(<PhotoGallery {...PROPS} />)
+    await screen.findByText('Front view')
+    for (const name of ['photoGallery.setAsMain', 'photoGallery.deletePhoto']) {
+      expect(classesOf(screen.getByRole('button', { name }))).toEqual(
+        expect.arrayContaining(['touchscreen:bg-surface', 'touchscreen:border', 'group-focus-within/actions:bg-surface', 'group-focus-within/actions:border']),
+      )
+    }
+  })
+
+  it('keeps delete in its corner on the main photo, with no set-as-main beside it', async () => {
+    listPhotos.mockResolvedValue({ photos: [mainPhoto], total: 1 })
+    render(<PhotoGallery {...PROPS} />)
+    await screen.findByText('photoGallery.misc.mainPhoto')
+    expect(classesOf(screen.getByRole('button', { name: 'photoGallery.deletePhoto' }))).toContain('touchscreen:ml-auto')
+  })
+
+  // A touchscreen laptop answers hover: hover, so hover: none alone missed it.
+  it('defines touchscreen as no hover OR any coarse pointer', () => {
+    const css = readFileSync(resolve(__dirname, '../../index.css'), 'utf8')
+    const variant = /@custom-variant touchscreen \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? ''
+    expect(variant).toMatch(/@media \(hover: none\) \{\s*@slot;\s*\}/)
+    expect(variant).toMatch(/@media \(any-pointer: coarse\) \{\s*@slot;\s*\}/)
   })
 })
 

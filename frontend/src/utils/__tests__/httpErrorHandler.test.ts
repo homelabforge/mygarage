@@ -247,6 +247,19 @@ describe('getActionErrorMessage on a 413', () => {
     }
     expect(getActionErrorMessage(tooLarge, 'upload the photo')).toBe('File size exceeds maximum of 10.0MB')
   })
+
+  // A proxy (nginx, Traefik, Cloudflare) refuses before the app sees it, with a page, not JSON.
+  it("says the file is too large when a proxy's 413 has no detail to show", () => {
+    const fromProxy = (data: unknown): unknown => ({
+      isAxiosError: true,
+      message: 'Request failed with status code 413',
+      response: { status: 413, data },
+    })
+    const html = '<html><head><title>413 Request Entity Too Large</title></head><body><h1>413 Request Entity Too Large</h1></body></html>'
+    for (const data of [html, '', undefined]) {
+      expect(getActionErrorMessage(fromProxy(data), 'upload the photo')).toBe('Failed to upload the photo. The file is too large.')
+    }
+  })
 })
 
 // slowapi's limit and the two-factor lock both answer 429. Before this, both

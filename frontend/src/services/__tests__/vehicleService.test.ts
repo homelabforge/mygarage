@@ -6,8 +6,33 @@ vi.mock('../api', () => ({
   default: {
     put: vi.fn(),
     get: vi.fn(),
+    post: vi.fn(),
   },
 }))
+
+// The wizard's photos go through here, so an untyped HEIC needs its type here too.
+describe('vehicleService.uploadPhoto', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  const sentFile = (): File => (vi.mocked(api.post).mock.calls[0][1] as FormData).get('file') as File
+
+  it('posts a HEIC the browser left untyped as image/heic', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: { filename: 'x.heic' } })
+    await vehicleService.uploadPhoto('TEST123', new File(['heic'], 'IMG_0412.heic', { type: '' }))
+
+    expect(vi.mocked(api.post).mock.calls[0][0]).toBe('/vehicles/TEST123/photos')
+    expect(sentFile().type).toBe('image/heic')
+    expect(sentFile().name).toBe('IMG_0412.heic')
+  })
+
+  it('posts a typed photo as it is', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: { filename: 'x.jpg' } })
+    const photo = new File(['jpg'], 'front.jpg', { type: 'image/jpeg' })
+    await vehicleService.uploadPhoto('TEST123', photo)
+
+    expect(sentFile()).toBe(photo)
+  })
+})
 
 describe('vehicleService.setMainPhoto', () => {
   beforeEach(() => {

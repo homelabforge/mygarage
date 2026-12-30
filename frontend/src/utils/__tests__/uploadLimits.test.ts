@@ -12,12 +12,21 @@ describe('uploadLimits', () => {
     expect(uploadMaxMb(values)).toBe(15)
   })
 
-  it('checks nothing while a cap is unknown, and the hint names the server default', () => {
-    for (const values of [{}, { document_upload_max_bytes: null, upload_max_bytes: 'x' }]) {
+  it('checks nothing while a cap is unknown, and the hint names no size then', () => {
+    for (const values of [{}, { document_upload_max_bytes: null, upload_max_bytes: 'x' }, { document_upload_max_bytes: '', upload_max_bytes: ' ' }]) {
       expect(documentMaxBytes(values)).toBeNull()
       expect(uploadMaxBytes(values)).toBeNull()
-      expect(documentMaxMb(values)).toBe(25)
-      expect(uploadMaxMb(values)).toBe(10)
+      expect(documentMaxMb(values)).toBeNull()
+      expect(uploadMaxMb(values)).toBeNull()
     }
+  })
+
+  // MYGARAGE_MAX_UPLOAD_SIZE_MB=0 is a cap the server enforces: it refuses every file.
+  it('takes a served 0 as a real cap', () => {
+    const values = { document_upload_max_bytes: '0', upload_max_bytes: '0' }
+    expect(documentMaxBytes(values)).toBe(0)
+    expect(uploadMaxBytes(values)).toBe(0)
+    expect(documentMaxMb(values)).toBe(0)
+    expect(uploadMaxMb(values)).toBe(0)
   })
 })

@@ -161,6 +161,18 @@ describe('DocumentUpload: the size cap (B5-7)', () => {
 
     expect(screen.queryByText('documentUpload.misc.fileTooLargeLimit')).not.toBeInTheDocument()
   })
+
+  // A default could be wrong for this server, so the hint names the size only once it's served.
+  it('names the types without a size until the limit is known', () => {
+    const { unmount } = render(<DocumentUpload vin="V1" onSuccess={vi.fn()} onClose={vi.fn()} />)
+    expect(screen.getByText('documentUpload.misc.fileTypesNoSize')).toBeInTheDocument()
+    expect(screen.queryByText('documentUpload.misc.fileTypes')).not.toBeInTheDocument()
+    unmount()
+
+    publicSettings.values = { document_upload_max_bytes: String(40 * 1024 * 1024) }
+    render(<DocumentUpload vin="V1" onSuccess={vi.fn()} onClose={vi.fn()} />)
+    expect(screen.getByText('documentUpload.misc.fileTypes')).toBeInTheDocument()
+  })
 })
 
 describe('DocumentUpload as a dialog', () => {
