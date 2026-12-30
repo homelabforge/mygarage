@@ -42,6 +42,7 @@ Migrations 172 and 173 are FATAL: startup stops if the session or two-factor sch
 - Settings-key rotation now re-encrypts TOTP secrets too, so following the rotation steps does not make local two-factor authentication unreadable. The secrets warning in Settings names accounts whose two-factor secret can't be decrypted.
 - Switching sign-in to local, or turning SSO off or blanking its issuer or client ID in local sign-in, is refused while no active admin has a password. In local sign-in with SSO off or not set up, the last active admin with a password can't be demoted, disabled or deleted. The admin who changes SSO's issuer or client ID stays signed in, so a typo can still be fixed.
 - CSV export schema version 10 and JSON export schema version 11 carry the tank ethanol % and a fill-up's fuels. Older files still import.
+- Topic discovery answers 503, not 409, when MQTT isn't set up.
 
 ### Fixed
 - A document read by a vision model on your network only goes to an address checked as local when it's sent, and names like `ollama` or `nas.local` are looked up instead of trusted.

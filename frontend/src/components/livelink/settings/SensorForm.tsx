@@ -46,6 +46,9 @@ const BUSY_RETRIES = 2
 
 const hasWildcard = (topic: string): boolean => topic.includes('+') || topic.includes('#')
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+/** No answer at all, as with a timeout or a dropped connection. */
+const unanswered = (err: unknown): boolean =>
+  !err || typeof err !== 'object' || (err as { response?: unknown }).response == null
 
 export default function SensorForm({ preset, vehicles, onCreated, onCancel }: Props): ReactElement {
   const { t } = useTranslation('settings')
@@ -94,6 +97,8 @@ export default function SensorForm({ preset, vehicles, onCreated, onCancel }: Pr
     running.current = true
     setListening(true)
     let heard: string[] | null = null
+    // Whether the last failure can clear by itself, so a later listen might hear something.
+    let mightClear = false
     for (let tries = 0; heard === null && tries <= BUSY_RETRIES; tries += 1) {
       if (tries > 0) {
         await wait(BUSY_WAIT_MS)
@@ -103,17 +108,18 @@ export default function SensorForm({ preset, vehicles, onCreated, onCancel }: Pr
       try {
         heard = (await livelinkService.discoverTopics(filter, LISTEN_SECONDS)).map((d) => d.topic)
       } catch (err) {
-        // Only a 409 gets better by asking again.
-        if (statusDetail(err, 409) === undefined) break
+        const busy = statusDetail(err, 409) !== undefined
+        mightClear = busy || unanswered(err)
+        // Only a 409 gets better by asking again right away.
+        if (!busy) break
       }
     }
     if (run !== listens.current) return
     if (heard === null) {
-      // No broker, MQTT not set up, a timeout, or still busy: guess from the
-      // reference names, which the operator can edit. Forget the level so the
-      // next blur or Add listens for real, but not after Add's own try, or Add
-      // could never save.
-      if (!forAdd) listenedFor.current = null
+      // Guess from the reference names, which the operator can edit. Busy or
+      // no answer can clear, so forget the level for the next blur or Add to
+      // listen again. A 503 or 502 won't clear, and Add's own try keeps it.
+      if (mightClear && !forAdd) listenedFor.current = null
       heard = []
     }
     running.current = false

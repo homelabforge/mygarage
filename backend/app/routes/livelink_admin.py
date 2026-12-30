@@ -91,7 +91,11 @@ from app.services.livelink_sources.presets.sensors import (
     reject_foreign_preset_key,
 )
 from app.services.livelink_sources.registry import default_registry
-from app.services.mqtt_subscriber import MqttNotConfiguredError, mqtt_subscriber
+from app.services.mqtt_subscriber import (
+    DiscoveryBusyError,
+    MqttNotConfiguredError,
+    mqtt_subscriber,
+)
 from app.services.oidc import MASKED_SECRET_PLACEHOLDER
 from app.services.sd_backfill_service import SdBackfillService
 from app.services.settings_service import (
@@ -1776,7 +1780,8 @@ async def discover_topics(
     409 when a run is already going, which clears once it ends, so a caller
     can wait and ask again. 503 when MQTT can't connect as configured (off, no
     broker host, a password it can't read), which asking again won't fix. 502
-    with the broker's message when it refuses or can't be reached.
+    with the broker's message when it refuses or can't be reached, and with
+    the error when the listen fails some other way.
     """
     import aiomqtt
 
@@ -1784,13 +1789,17 @@ async def discover_topics(
         return await mqtt_subscriber.discover_topics(
             prefix=body.prefix, seconds=min(body.seconds, 60)
         )
+    except DiscoveryBusyError as exc:
+        raise HTTPException(409, str(exc)) from exc
     except MqttNotConfiguredError as exc:
         # Not a 409: the add-sensor form retries a 409, and this one won't clear.
         raise HTTPException(503, str(exc)) from exc
-    except RuntimeError as exc:
-        raise HTTPException(409, str(exc)) from exc
     except aiomqtt.MqttError as exc:
         raise HTTPException(502, f"MQTT broker: {exc}") from exc
+    except RuntimeError as exc:
+        # aiomqtt and asyncio raise their own. Those used to read as a 409, "busy,
+        # ask again", and a bare 500 would hide what went wrong.
+        raise HTTPException(502, f"MQTT listen failed: {exc}") from exc
 
 
 @router.get("/presets", response_model=list[PresetInfo])

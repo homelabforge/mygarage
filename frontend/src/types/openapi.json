@@ -46795,7 +46795,7 @@
     },
     "/api/livelink/topic-discovery": {
       "post": {
-        "description": "Listen briefly and report what the broker is publishing.\n\n409 when a run is already going, which clears once it ends, so a caller\ncan wait and ask again. 503 when MQTT can't connect as configured (off, no\nbroker host, a password it can't read), which asking again won't fix. 502\nwith the broker's message when it refuses or can't be reached.",
+        "description": "Listen briefly and report what the broker is publishing.\n\n409 when a run is already going, which clears once it ends, so a caller\ncan wait and ask again. 503 when MQTT can't connect as configured (off, no\nbroker host, a password it can't read), which asking again won't fix. 502\nwith the broker's message when it refuses or can't be reached, and with\nthe error when the listen fails some other way.",
         "operationId": "discover_topics_api_livelink_topic_discovery_post",
         "requestBody": {
           "content": {

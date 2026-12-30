@@ -3493,7 +3493,8 @@ export interface paths {
          *     409 when a run is already going, which clears once it ends, so a caller
          *     can wait and ask again. 503 when MQTT can't connect as configured (off, no
          *     broker host, a password it can't read), which asking again won't fix. 502
-         *     with the broker's message when it refuses or can't be reached.
+         *     with the broker's message when it refuses or can't be reached, and with
+         *     the error when the listen fails some other way.
          */
         post: operations["discover_topics_api_livelink_topic_discovery_post"];
         delete?: never;

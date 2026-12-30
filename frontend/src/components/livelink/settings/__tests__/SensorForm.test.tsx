@@ -63,6 +63,10 @@ const GATEWAY_HEARD = [
 /** The level with a typo in its folder, as pasted before it's corrected. */
 const TYPO = 'mygarage/rv/propane/tnak1/level_percent'
 
+/** What axios rejects with when its timeout runs out: no response at all. */
+const timeoutError = (): Error =>
+  Object.assign(new Error('timeout of 25000ms exceeded'), { isAxiosError: true, code: 'ECONNABORTED' })
+
 /** What axios rejects with, as far as getActionErrorMessage reads it. */
 const httpError = (status: number, detail: string): Error =>
   Object.assign(new Error(`Request failed with status code ${status}`), {
@@ -295,6 +299,32 @@ describe('SensorForm', () => {
     await act(async () => finishSecond(GATEWAY_HEARD))
     expect(add).toBeEnabled()
     expect(screen.getByLabelText(TEMPERATURE)).toHaveValue(GATEWAY_TEMPERATURE)
+  })
+
+  it('keeps the level a newer listen heard when an older one fails late', async () => {
+    // The typo's listen times out after the corrected one answered. Forgetting
+    // the level then would make Add listen again for a topic it already heard.
+    let failTypo: (e: unknown) => void = () => {}
+    discoverTopics
+      .mockReturnValueOnce(new Promise((_resolve, reject) => (failTypo = reject)))
+      .mockResolvedValueOnce(GATEWAY_HEARD)
+    renderForm()
+    fireEvent.change(screen.getByLabelText('integrations.sensorName *'), { target: { value: 'Front tank' } })
+    enterLevel(TYPO)
+    enterLevel()
+    await screen.findByDisplayValue(GATEWAY_TEMPERATURE)
+
+    await act(async () => failTypo(timeoutError()))
+    fireEvent.click(screen.getByRole('button', { name: 'integrations.addSensor' }))
+
+    await waitFor(() =>
+      expect(applyPreset).toHaveBeenCalledWith('mopeka', {
+        label: 'Front tank',
+        vin: null,
+        topics: { LEVEL_PCT: LEVEL, TEMP_C: GATEWAY_TEMPERATURE, SENSOR_BATT_PCT: GATEWAY_BATTERY },
+      }),
+    )
+    expect(discoverTopics).toHaveBeenCalledTimes(2)
   })
 
   it('listens again only when the level topic changed', async () => {
@@ -535,8 +565,9 @@ describe('SensorForm, when the server is already listening', () => {
   it.each([
     ['MQTT that is off (503)', () => httpError(503, 'MQTT is off; turn it on in the Mosquitto settings')],
     ['a broker that refuses (502)', () => httpError(502, 'MQTT broker: [code:5] Connection refused')],
-  ])('guesses at once, with no retry, for %s', async (_what, failure) => {
-    // Only a 409 clears by itself. These don't, so waiting would only hold Add off.
+  ])('guesses at once for %s, and the first Add saves the guesses', async (_what, failure) => {
+    // Asking again won't fix either, so there's no retry and no second listen
+    // on Add: the tap would just be swallowed.
     discoverTopics.mockRejectedValue(failure())
     renderForm()
     nameIt()
@@ -549,10 +580,20 @@ describe('SensorForm, when the server is already listening', () => {
     expect(add).toBeEnabled()
     await waitOut()
     expect(discoverTopics).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(add)
+    expect(applyPreset).toHaveBeenCalledWith('mopeka', {
+      label: 'Front tank',
+      vin: null,
+      topics: { LEVEL_PCT: LEVEL, TEMP_C: HEARD_TEMPERATURE, SENSOR_BATT_PCT: HEARD_BATTERY },
+    })
+    expect(discoverTopics).toHaveBeenCalledTimes(1)
+    await settle()
   })
 
-  it("doesn't retry a broker that's down, and Add listens once more before it saves the guesses", async () => {
-    discoverTopics.mockRejectedValue(new Error('no broker'))
+  it("doesn't retry a request that timed out, and Add listens once more before it saves the guesses", async () => {
+    // No answer at all can clear, unlike a 503 or 502, so Add gets one more listen.
+    discoverTopics.mockRejectedValue(timeoutError())
     renderForm()
     nameIt()
     const add = screen.getByRole('button', { name: 'integrations.addSensor' })

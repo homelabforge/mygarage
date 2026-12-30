@@ -34,6 +34,14 @@ class MqttNotConfiguredError(Exception):
     """MQTT is off, or on with nothing it can connect with. The message says which."""
 
 
+class DiscoveryBusyError(Exception):
+    """Another discovery run holds the guard. It clears when that run ends.
+
+    Its own class so the route can promise "wait and ask again" for this one
+    alone, not for any RuntimeError out of aiomqtt or asyncio.
+    """
+
+
 class _DiscoveryCollector:
     """Accumulates distinct topics with one truncated sample each."""
 
@@ -312,9 +320,9 @@ class MQTTSubscriber:
 
         Opens its OWN client so the live subscription set is untouched. Bounded
         on every axis: duration, distinct topics and sample size. Raises
-        RuntimeError if a run is already in progress, MqttNotConfiguredError
-        when MQTT can't connect as configured, and lets aiomqtt's MqttError out
-        when the broker refuses or can't be reached.
+        DiscoveryBusyError if a run is already in progress,
+        MqttNotConfiguredError when MQTT can't connect as configured, and lets
+        aiomqtt's MqttError out when the broker refuses or can't be reached.
         """
         import aiomqtt
 
@@ -322,7 +330,7 @@ class MQTTSubscriber:
         # after `_load_config()` leaves a window in which two concurrent
         # requests both pass.
         if self._discovering:
-            raise RuntimeError("A discovery run is already in progress")
+            raise DiscoveryBusyError("A discovery run is already in progress")
         self._discovering = True
         try:
             config = await self._load_config()
